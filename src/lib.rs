@@ -7,9 +7,9 @@
 
 // Some of the numbers come close to famous ones.
 #[allow(clippy::approx_constant)]
+#[rustfmt::skip] // generated
 mod bodies;
 pub mod demo;
-mod denormals;
 pub mod dsp;
 pub mod kits;
 pub mod params;
@@ -99,9 +99,16 @@ impl PluginLogic for DTown {
         state.engine.as_ref().map_or(0, |e| (e.sample_rate() * 12.0) as u32)
     }
 
-    fn process(state: &mut Machine, params: &TownParams, buffer: &mut AudioBuffer, events: &EventList, context: &mut ProcessContext) -> ProcessStatus {
-        let Machine { engine: Some(engine), kit: before, held, now, dice } = state else { return ProcessStatus::Normal };
-        let _guard = denormals::NoDenormals::new();
+    fn process(
+        state: &mut Machine,
+        params: &TownParams,
+        buffer: &mut AudioBuffer,
+        events: &EventList,
+        context: &mut ProcessContext,
+    ) -> ProcessStatus {
+        let Machine { engine: Some(engine), kit: before, held, now, dice } = state else {
+            return ProcessStatus::Normal;
+        };
         let n = buffer.num_samples();
         let fs = engine.sample_rate();
         let kit = params.kit_index();

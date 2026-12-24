@@ -46,7 +46,13 @@ pub struct Air {
 }
 
 impl Air {
-    pub const STILL: Self = Self { dice: [[1; LANES]; GROUPS], z: [[[0.0; LANES]; 4]; GROUPS], unit: [[0.0; LANES]; GROUPS], a1: [[0.0; LANES]; GROUPS], a2: [[0.0; LANES]; GROUPS] };
+    pub const STILL: Self = Self {
+        dice: [[1; LANES]; GROUPS],
+        z: [[[0.0; LANES]; 4]; GROUPS],
+        unit: [[0.0; LANES]; GROUPS],
+        a1: [[0.0; LANES]; GROUPS],
+        a2: [[0.0; LANES]; GROUPS],
+    };
 
     /// Start from rest with grain `seed`, every band `rate` times higher.
     pub fn start(&mut self, seed: u32, rate: f32, fs: f32) {
@@ -171,9 +177,21 @@ pub const PLATE_HEAP: usize = size_of::<Motion>();
 impl Plate {
     pub fn new(fs: f32) -> Self {
         let rim = [[Wheels::STILL; PER_BAND]; GROUPS];
-        let still = Motion { hub: [Wheels::STILL; GROUPS], rim, sum: [Wheels::STILL; GROUPS], drift: [Wheels::STILL; GROUPS], left: [0; GROUPS] };
+        let still = Motion {
+            hub: [Wheels::STILL; GROUPS],
+            rim,
+            sum: [Wheels::STILL; GROUPS],
+            drift: [Wheels::STILL; GROUPS],
+            left: [0; GROUPS],
+        };
         let mut first = Box::new(still);
-        let mut p = Self { now: still, first: Box::new(still), hub_by: [Wheels::STILL; GROUPS], rim_by: rim, on: [false; GROUPS] };
+        let mut p = Self {
+            now: still,
+            first: Box::new(still),
+            hub_by: [Wheels::STILL; GROUPS],
+            rim_by: rim,
+            on: [false; GROUPS],
+        };
         let mut d = PLATE_SEED;
         let mut roll = || {
             d ^= d << 13;
@@ -185,7 +203,9 @@ impl Plate {
         let sp = f64::from(spacing());
         let hz_at = |e: f64| (10f64.powf(e / 21.4) - 1.0) / 0.004_37;
         let angle = |hz: f64| std::f64::consts::TAU * hz / f64::from(fs);
-        let put = |w: &mut Wheels, l: usize, size: f64, angle: f64| (w.re[l], w.im[l]) = ((size * angle.cos()) as f32, (size * angle.sin()) as f32);
+        let put = |w: &mut Wheels, l: usize, size: f64, angle: f64| {
+            (w.re[l], w.im[l]) = ((size * angle.cos()) as f32, (size * angle.sin()) as f32)
+        };
         for b in 0..BANDS {
             let (g, l) = (b / LANES, b % LANES);
             let mut line = [(0.0f64, 0.0f64, 0.0f64); PER_BAND];

@@ -98,6 +98,7 @@ impl Stage {
     }
 }
 
+#[rustfmt::skip] // one line a parameter: it is a table
 #[derive(Params)]
 pub struct TownParams {
     #[param(name = "Kit", short_name = "KIT")]
@@ -361,6 +362,7 @@ pub fn pan_law(x: f32) -> (f32, f32) {
 const TILT: f32 = 3.0;
 
 impl TownParams {
+    #[rustfmt::skip]
     fn knobs(&self) -> [[&FloatParam; KNOBS]; PADS] {
         [
             [&self.kick_level, &self.kick_pan, &self.kick_tune, &self.kick_decay, &self.kick_tone, &self.kick_air],

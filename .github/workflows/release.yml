@@ -23,9 +23,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # The version of the truce crates in Cargo.lock.
-  TRUCE_VERSION: "6.3.0"
+  TRUCE_VERSION: "7.0.2"
   PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.4
-  CLAP_VALIDATOR: https://github.com/free-audio/clap-validator/releases/download/0.3.2/clap-validator-0.3.2
+  CLAP_VALIDATOR: https://github.com/free-audio/clap-validator/releases/download/0.4.1/clap-validator-0.4.1-127-g152b982
 
 jobs:
   version:
@@ -45,6 +45,8 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: The code is as rustfmt leaves it
+        run: cargo fmt --check
 
   build:
     needs: version
@@ -61,21 +63,21 @@ jobs:
             formats: --clap --vst3 --au2
             standalone: d-town-standalone
             pluginval: pluginval_macOS.zip
-            clap_validator: macos-universal.tar.gz
+            clap_validator: macos-universal
           - name: Windows (x86_64)
             os: windows-2022
             slug: Windows-x86_64
             formats: --clap --vst3
             standalone: d-town-standalone.exe
             pluginval: pluginval_Windows.zip
-            clap_validator: windows.zip
+            clap_validator: windows
           - name: Linux (x86_64)
             os: ubuntu-22.04
             slug: Linux-x86_64
             formats: --clap --vst3
             standalone: d-town-standalone
             pluginval: pluginval_Linux.zip
-            clap_validator: ubuntu-18.04.tar.gz
+            clap_validator: ubuntu-22.04
     defaults:
       run:
         shell: bash
@@ -130,21 +132,24 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p target/validators && cd target/validators
-          curl -fsSL -o "${{ matrix.pluginval }}" "$PLUGINVAL/${{ matrix.pluginval }}"
-          curl -fsSL -o "${{ matrix.clap_validator }}" "$CLAP_VALIDATOR-${{ matrix.clap_validator }}"
-          if [ "$RUNNER_OS" = Windows ]; then
-            7z x -y "${{ matrix.pluginval }}" > /dev/null
-            7z x -y "${{ matrix.clap_validator }}" > /dev/null
-          else
-            unzip -oq "${{ matrix.pluginval }}"
-            tar xzf "${{ matrix.clap_validator }}"
-          fi
+          curl -fsSL -o pluginval.zip "$PLUGINVAL/${{ matrix.pluginval }}"
+          curl -fsSL -o clap-validator.zip "$CLAP_VALIDATOR-${{ matrix.clap_validator }}.zip"
+          for box in pluginval.zip clap-validator.zip; do
+            if [ "$RUNNER_OS" = Windows ]; then 7z x -y "$box" > /dev/null; else unzip -oq "$box"; fi
+          done
+          # Except on Windows there is another box in the box.
+          for box in clap-validator-*.tar.gz; do if [ -e "$box" ]; then tar xzf "$box"; fi; done
 
+      # The validator takes every path that does not begin with `/` for a relative
+      # one, so its three checks of preset discovery fail on Windows, whatever the
+      # plug-in. The other two systems run them.
       - name: Validate the CLAP
         run: |
           set -euo pipefail
           validator="$(find target/validators -type f \( -name clap-validator -o -name clap-validator.exe \) | head -1)"
-          "$validator" validate "target/bundles/$NAME.clap"
+          all_but=()
+          if [ "$RUNNER_OS" = Windows ]; then all_but=(--exclude '^preset-discovery'); fi
+          "$validator" validate ${all_but[@]+"${all_but[@]}"} "target/bundles/$NAME.clap"
 
       # Strictness 10 with the window open: what a careless host does to it.
       - name: Validate the VST3
@@ -182,9 +187,11 @@ jobs:
           done
           test -e "dist/$PACK/$NAME.vst3" && test -e "dist/$PACK/$NAME.clap"
           cp -R target/presets-out/vstpreset "dist/$PACK/VST3 Presets"
-          cp "target/release/${{ matrix.standalone }}" docs/MANUAL.md LICENSE "dist/$PACK/"
+          cp "target/release/${{ matrix.standalone }}" LICENSE "dist/$PACK/"
+          sed 's|](\([a-z]*\.png\))|](docs/\1)|; s|, \[`MODEL.md`\](MODEL.md)|, its `docs/MODEL.md`|' docs/MANUAL.md > "dist/$PACK/MANUAL.md"
+          test "$(grep -c '](docs/[a-z]*\.png)' "dist/$PACK/MANUAL.md")" -eq 3
           cp docs/*.png "dist/$PACK/docs/"
-          cp vendor/epaint_default_fonts/fonts/OFL.txt "dist/$PACK/docs/FONT-LICENSE.txt"
+          cp src/ui/fonts/OFL.txt "dist/$PACK/docs/FONT-LICENSE.txt"
           if [ "$RUNNER_OS" != Windows ]; then install -m 755 install.sh uninstall.sh "dist/$PACK/"; fi
           # ditto keeps the bundles as they are: links, attributes, signatures.
           cd dist

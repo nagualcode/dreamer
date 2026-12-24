@@ -75,12 +75,16 @@ fn main() {
     {
         for (folder, name, text) in presets::files() {
             let folder = Path::new(dir).join(folder);
-            std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join(name), text)).expect("a folder to write to");
+            std::fs::create_dir_all(&folder)
+                .and_then(|()| std::fs::write(folder.join(name), text))
+                .expect("a folder to write to");
         }
         return;
     }
     let [out, kit, what, rest @ ..] = &a[..] else {
-        eprintln!("usage: d-town-render OUT.wav KIT|PRESET pads|beat|PAD[:VELOCITY] [RATE]\n       d-town-render --presets DIR");
+        eprintln!(
+            "usage: d-town-render OUT.wav KIT|PRESET pads|beat|PAD[:VELOCITY] [RATE]\n       d-town-render --presets DIR"
+        );
         for (k, kit) in KITS.iter().enumerate() {
             eprintln!("  {k:2}  {:21} {}", kit.name, kit.note);
         }
@@ -90,7 +94,12 @@ fn main() {
         std::process::exit(2);
     };
     let preset = PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(kit));
-    let kit = preset.map(presets::Preset::kit).or_else(|| kit.parse().ok()).or_else(|| KITS.iter().position(|k| k.name.eq_ignore_ascii_case(kit))).filter(|&k| k < KITS.len()).expect("a kit or a preset");
+    let kit = preset
+        .map(presets::Preset::kit)
+        .or_else(|| kit.parse().ok())
+        .or_else(|| KITS.iter().position(|k| k.name.eq_ignore_ascii_case(kit)))
+        .filter(|&k| k < KITS.len())
+        .expect("a kit or a preset");
     let fs: f64 = rest.first().map_or(48_000.0, |r| r.parse().expect("a sample rate"));
 
     let hits = match what.as_str() {

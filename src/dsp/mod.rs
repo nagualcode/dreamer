@@ -45,7 +45,15 @@ pub type Mix = [(f32, f32); PADS];
 
 impl Engine {
     pub fn new(fs: f64) -> Self {
-        Self { fs: fs as f32, voices: vec![Voice::default(); VOICES], plate: Plate::new(fs as f32), hits: [None; HITS], waiting: 0, mix: [(0.0, 0.0); PADS], fresh: true }
+        Self {
+            fs: fs as f32,
+            voices: vec![Voice::default(); VOICES],
+            plate: Plate::new(fs as f32),
+            hits: [None; HITS],
+            waiting: 0,
+            mix: [(0.0, 0.0); PADS],
+            fresh: true,
+        }
     }
 
     pub fn sample_rate(&self) -> f64 {
@@ -121,7 +129,9 @@ impl Engine {
         let free = self.voices.iter().position(Voice::idle);
         let v = free.unwrap_or_else(|| {
             // All busy: the oldest of those already leaving, or the oldest.
-            let oldest = |leaving: bool| (0..VOICES).filter(|&k| self.voices[k].leaving() == leaving).max_by_key(|&k| self.voices[k].age());
+            let oldest = |leaving: bool| {
+                (0..VOICES).filter(|&k| self.voices[k].leaving() == leaving).max_by_key(|&k| self.voices[k].age())
+            };
             oldest(true).or_else(|| oldest(false)).unwrap_or(0)
         });
         self.voices[v].strike(&h.strike, h.pad, self.fs);
@@ -171,7 +181,11 @@ impl Engine {
     fn span(&mut self, target: &Mix, l: &mut [f32], r: &mut [f32]) {
         let m = l.len();
         let mut bronze = [[0.0f32; BANDS]; SPAN];
-        let heard = self.voices.iter().map(Voice::listens).fold([false; bands::GROUPS], |a, b| std::array::from_fn(|g| a[g] | b[g]));
+        let heard = self
+            .voices
+            .iter()
+            .map(Voice::listens)
+            .fold([false; bands::GROUPS], |a, b| std::array::from_fn(|g| a[g] | b[g]));
         if self.voices.iter().any(|v| !v.idle() && v.metal) {
             self.plate.run(&mut bronze[..m], heard);
         }

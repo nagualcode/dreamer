@@ -21,33 +21,27 @@ path = "src/bin/render.rs"
 
 [features]
 default = ["clap", "vst3", "au"]
-clap = ["dep:truce-clap", "dep:clap-sys"]
+clap = ["dep:truce-clap"]
 vst3 = ["dep:truce-vst3"]
 au = ["dep:truce-au"]
 standalone = ["dep:truce-standalone"]
 rt-paranoid = ["truce/rt-paranoid"]
 
 [dependencies]
-truce = "6.3"
-truce-core = "6.3"
-truce-egui = "6.3"
-egui = "0.34"
-truce-clap = { version = "6.3", optional = true }
-truce-vst3 = { version = "6.3", optional = true }
-truce-au = { version = "6.3", optional = true }
-truce-standalone = { version = "6.3", features = ["gui"], optional = true }
-clap-sys = { version = "0.5", optional = true }
+truce = "7.0.2"
+truce-core = "7.0.2"
+truce-egui = "7.0.2"
+egui = "0.37"
+truce-clap = { version = "7.0.2", optional = true }
+truce-vst3 = { version = "7.0.2", optional = true }
+truce-au = { version = "7.0.2", optional = true }
+truce-standalone = { version = "7.0.2", features = ["gui"], optional = true }
 
 [dev-dependencies]
-truce-test = "6.3"
+truce-test = "7.0.2"
 
 [profile.release]
 opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
-
-# egui carries 1.4 MB of typefaces that nothing here draws. This stands in their
-# place with the two small ones the panel is written in.
-[patch.crates-io]
-epaint_default_fonts = { path = "vendor/epaint_default_fonts" }

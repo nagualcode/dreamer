@@ -112,7 +112,11 @@ fn seats<const N: usize>(body: Rect) -> [Seat; N] {
 fn spare(body: Rect, u: f32) -> (Rect, Option<Rect>) {
     let less = body.with_max_y(body.bottom() - 45.0 * u);
     let (all, some) = (seats::<KNOBS>(body), seats::<KNOBS>(less));
-    if body.width() > 250.0 && some[0].r > (0.76 * all[0].r).max(35.0) { (less, Some(body.with_min_y(less.bottom()))) } else { (body, None) }
+    if body.width() > 250.0 && some[0].r > (0.76 * all[0].r).max(35.0) {
+        (less, Some(body.with_min_y(less.bottom())))
+    } else {
+        (body, None)
+    }
 }
 
 fn head(r: Rect, u: f32, roomy: bool) -> Head {
@@ -128,8 +132,17 @@ fn head(r: Rect, u: f32, roomy: bool) -> Head {
         let before = square(next.left() - 1.1 * k);
         let high = 0.56 * h;
         let logo = Rect::from_min_size(pos2(row.left(), row.center().y - 0.5 * high), vec2(logo_width(high), high));
-        let tape = Rect::from_min_max(pos2(logo.right() + 0.36 * h, row.top()), pos2(before.left() - 0.3 * h, row.bottom()));
-        return Head { logo: Some(logo), city: None, tape, left: true, steps: [before, next], lamp, street: (band > 0.0).then(|| r.with_min_y(r.bottom() - band)) };
+        let tape =
+            Rect::from_min_max(pos2(logo.right() + 0.36 * h, row.top()), pos2(before.left() - 0.3 * h, row.bottom()));
+        return Head {
+            logo: Some(logo),
+            city: None,
+            tape,
+            left: true,
+            steps: [before, next],
+            lamp,
+            street: (band > 0.0).then(|| r.with_min_y(r.bottom() - band)),
+        };
     }
     let single = r.height() < 66.0;
     let row = if single { r } else { r.with_min_y(r.bottom() - 44.0) };
@@ -139,7 +152,16 @@ fn head(r: Rect, u: f32, roomy: bool) -> Head {
     let row = if single { row.with_max_x(lamp.left() - 6.0) } else { row };
     let steps = [row.with_max_x(row.left() + h), row.with_min_x(row.right() - h)];
     let logo = Rect::from_min_size(r.min + vec2(0.0, 5.0), vec2(logo_width(21.0), 21.0));
-    Head { logo: (!single).then_some(logo), city: (!single).then(|| Rect::from_min_max(pos2(logo.right() + 10.0, r.top()), pos2(lamp.left() - 8.0, r.top() + small))), tape: row.shrink2(vec2(h + 7.0, 0.0)), left: false, steps, lamp, street: None }
+    Head {
+        logo: (!single).then_some(logo),
+        city: (!single)
+            .then(|| Rect::from_min_max(pos2(logo.right() + 10.0, r.top()), pos2(lamp.left() - 8.0, r.top() + small))),
+        tape: row.shrink2(vec2(h + 7.0, 0.0)),
+        left: false,
+        steps,
+        lamp,
+        street: None,
+    }
 }
 
 /// The sheet beside or below the cable's end.
@@ -153,7 +175,8 @@ fn sheet(all: Rect, title: f32, name: f32) -> Sheet {
 
 impl Plan {
     pub fn new(all: Rect) -> Self {
-        let ways = [(true, 0.50), (true, 0.46), (true, 0.42), (false, 0.56), (false, 0.52), (false, 0.60), (false, 0.64)];
+        let ways =
+            [(true, 0.50), (true, 0.46), (true, 0.42), (false, 0.56), (false, 0.52), (false, 0.60), (false, 0.64)];
         let mut best = Self::try_out(all, ways[0].0, ways[0].1);
         for (wide, share) in ways.into_iter().skip(1) {
             let other = Self::try_out(all, wide, share);
@@ -176,8 +199,17 @@ impl Plan {
         let gap = (0.018 * w.min(h)).clamp(6.0, 15.0);
         let roomy = w >= ROOMY;
         let rail = roomy.then(|| all.with_min_y(all.bottom() - (0.122 * h).min(0.092 * w).clamp(52.0, 88.0)));
-        let r = Rect::from_min_max(all.min + Vec2::splat(gap), pos2(all.right() - gap, rail.map_or(all.bottom(), |b| b.top()) - gap));
-        let top = if h < 430.0 || (!roomy && h < 600.0) { 42.0 } else if roomy { (0.142 * h).min(0.118 * w).clamp(72.0, 116.0) } else { 84.0 };
+        let r = Rect::from_min_max(
+            all.min + Vec2::splat(gap),
+            pos2(all.right() - gap, rail.map_or(all.bottom(), |b| b.top()) - gap),
+        );
+        let top = if h < 430.0 || (!roomy && h < 600.0) {
+            42.0
+        } else if roomy {
+            (0.142 * h).min(0.118 * w).clamp(72.0, 116.0)
+        } else {
+            84.0
+        };
         let top = r.with_max_y(r.top() + top);
         let mid = r.with_min_y(top.bottom() + gap);
 
@@ -197,7 +229,15 @@ impl Plan {
                 let start = pos2(keys.right() - 2.0, keys.bottom() - 0.5 * cable - 12.0 * u);
                 let way = [start, pos2(x, start.y), pos2(x, y), pos2(left + 5.0, y)];
                 let plug = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), vec2(9.0, cable + 5.0));
-                (keys, Some(Ribbon { wires: bundle(&way, 16, pitch, 0.5 * cable + 1.0), pitch, plugs: [plug(start.x - 2.0, start.y), plug(left + 6.0, y)] }), sheet(area, title, 24.0))
+                (
+                    keys,
+                    Some(Ribbon {
+                        wires: bundle(&way, 16, pitch, 0.5 * cable + 1.0),
+                        pitch,
+                        plugs: [plug(start.x - 2.0, start.y), plug(left + 6.0, y)],
+                    }),
+                    sheet(area, title, 24.0),
+                )
             } else {
                 (keys, None, sheet(area, 34.0, 0.0))
             }
@@ -212,7 +252,15 @@ impl Plan {
                 let (x0, x1) = (keys.right() - 0.5 * cable - 12.0, area.left() + 0.5 * cable + 3.0);
                 let way = [pos2(x0, keys.bottom() - 2.0), pos2(x0, y), pos2(x1, y), pos2(x1, area.top() + 5.0)];
                 let plug = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), vec2(cable + 5.0, 9.0));
-                (keys, Some(Ribbon { wires: bundle(&way, 16, pitch, 0.5 * cable + 1.0), pitch, plugs: [plug(x0, keys.bottom() - 4.0), plug(x1, area.top() + 6.0)] }), sheet(area, 38.0, cable + 14.0))
+                (
+                    keys,
+                    Some(Ribbon {
+                        wires: bundle(&way, 16, pitch, 0.5 * cable + 1.0),
+                        pitch,
+                        plugs: [plug(x0, keys.bottom() - 4.0), plug(x1, area.top() + 6.0)],
+                    }),
+                    sheet(area, 38.0, cable + 14.0),
+                )
             } else {
                 (keys, None, sheet(area, 34.0, 0.0))
             }
@@ -237,7 +285,8 @@ fn shelf(rail: Rect, gap: f32) -> ([Seat; 3], [Rect; 2]) {
         x += share * one;
         place
     };
-    let seat = |hit: Rect| Seat { hit, at: pos2(hit.left() + 1.25 * radius, hit.center().y), r: radius, label: Label::Beside };
+    let seat =
+        |hit: Rect| Seat { hit, at: pos2(hit.left() + 1.25 * radius, hit.center().y), r: radius, label: Label::Beside };
     let swing = seat(next(pot));
     let steps = next(short);
     let (drift, volume) = (seat(next(pot)), seat(next(pot)));
@@ -305,24 +354,45 @@ pub mod tests {
         for (w, h) in ROOMS {
             let all = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
             let p = Plan::new(all);
-            let mut parts = vec![("tape", p.head.tape), ("before", p.head.steps[0]), ("next", p.head.steps[1]), ("lamp", p.head.lamp), ("keys", p.keys), ("sheet", p.sheet.all)];
+            let mut parts = vec![
+                ("tape", p.head.tape),
+                ("before", p.head.steps[0]),
+                ("next", p.head.steps[1]),
+                ("lamp", p.head.lamp),
+                ("keys", p.keys),
+                ("sheet", p.sheet.all),
+            ];
             parts.extend(p.rail.map(|r| ("rail", r)));
             parts.extend(p.head.street.map(|r| ("street", r)));
             for (i, (name, a)) in parts.iter().enumerate() {
-                assert!(all.expand(0.1).contains_rect(*a) && a.width() > 0.0 && a.height() > 0.0, "{w}x{h}: {name} is {a:?}");
+                assert!(
+                    all.expand(0.1).contains_rect(*a) && a.width() > 0.0 && a.height() > 0.0,
+                    "{w}x{h}: {name} is {a:?}"
+                );
                 for (other, b) in &parts[..i] {
                     assert!(!a.shrink(0.6).intersects(b.shrink(0.6)), "{w}x{h}: {name} lies on {other}");
                 }
             }
             let inside = |a: Rect, b: Rect| a.expand(0.6).contains_rect(b);
-            assert!(p.pots.iter().all(|s| inside(p.sheet.body, s.hit) && inside(s.hit, Rect::from_center_size(s.at, Vec2::splat(2.0 * s.r)))), "{w}x{h}");
+            assert!(
+                p.pots.iter().all(|s| inside(p.sheet.body, s.hit)
+                    && inside(s.hit, Rect::from_center_size(s.at, Vec2::splat(2.0 * s.r)))),
+                "{w}x{h}"
+            );
             let home = p.rail.unwrap_or(p.sheet.body);
             assert!(p.groove.iter().map(|s| s.hit).chain(p.slides).all(|r| inside(home, r)), "{w}x{h}");
             // Keys for a finger, pots that can be read.
             let key = cell(p.keys, 0);
-            assert!(key.width().min(key.height()) >= if h < 480.0 && w < 480.0 { 38.0 } else { 46.0 }, "{w}x{h}: keys of {:?}", key.size());
+            assert!(
+                key.width().min(key.height()) >= if h < 480.0 && w < 480.0 { 38.0 } else { 46.0 },
+                "{w}x{h}: keys of {:?}",
+                key.size()
+            );
             assert!(p.pots[0].r >= if w.min(h) < 480.0 { 19.0 } else { 26.0 }, "{w}x{h}: pots of {}", p.pots[0].r);
-            assert!(p.groove[0].r >= 16.0 && p.head.steps[0].width() >= 38.0 && p.head.tape.width() >= 150.0, "{w}x{h}");
+            assert!(
+                p.groove[0].r >= 16.0 && p.head.steps[0].width() >= 38.0 && p.head.tape.width() >= 150.0,
+                "{w}x{h}"
+            );
             if let Some(c) = &p.ribbon {
                 assert!(c.wires.iter().flatten().all(|q| all.contains(*q)), "{w}x{h}");
             }

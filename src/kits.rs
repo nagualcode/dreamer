@@ -135,25 +135,49 @@ const fn but<const N: usize>(mut base: Layout, with: [(usize, &'static str, Kind
 
 const SHORT: Layout = but(ROOM, [(6, "Cymbal", Crash), (7, "Cymbal 2", Ride), (14, "Clave", Clave)]);
 const SLAP: Layout = but(ROOM, [(11, "High Slap", Conga), (12, "Low Slap", Conga)]);
-const VOICES: Layout = but(ROOM, [(8, "High Rim Tom", Tom), (9, "Mid Rim Tom", Tom), (10, "Low Rim Tom", Tom), (11, "High Creature", Conga), (12, "Low Creature", Conga)]);
+const VOICES: Layout = but(
+    ROOM,
+    [
+        (8, "High Rim Tom", Tom),
+        (9, "Mid Rim Tom", Tom),
+        (10, "Low Rim Tom", Tom),
+        (11, "High Creature", Conga),
+        (12, "Low Creature", Conga),
+    ],
+);
 const ELECTRIC: Layout = but(STREET, [(2, "Electric Snare", Snare), (14, "Snare 2", Snare), (15, "Click", Clave)]);
 const LAWN: Layout = but(
     STREET,
     [
-        (2, "Claves", Clave), (3, "Clave", Clave), (8, "High Conga", Conga), (9, "Mid Conga", Conga), (10, "Low Conga", Conga), (11, "High Timbale", Tom), (12, "Mid Timbale", Tom),
-        (13, "Low Timbale", Tom), (14, "Cowbell", Bell), (15, "Agogo", Bell),
+        (2, "Claves", Clave),
+        (3, "Clave", Clave),
+        (8, "High Conga", Conga),
+        (9, "Mid Conga", Conga),
+        (10, "Low Conga", Conga),
+        (11, "High Timbale", Tom),
+        (12, "Mid Timbale", Tom),
+        (13, "Low Timbale", Tom),
+        (14, "Cowbell", Bell),
+        (15, "Agogo", Bell),
     ],
 );
 const FALLING: Layout = but(STREET, [(6, "Cymbal", Crash), (7, "Cymbal 2", Ride), (14, "Clap 2", Clap)]);
 
-const fn kit(name: &'static str, note: &'static str, district: District, shade: f32, Layout { map, pads }: Layout, trim: f32) -> Kit {
+const fn kit(
+    name: &'static str,
+    note: &'static str,
+    district: District,
+    shade: f32,
+    Layout { map, pads }: Layout,
+    trim: f32,
+) -> Kit {
     Kit { name, note, district, shade, map, pads, trim, alive: matches!(map, Map::Circuit) }
 }
 
 use District::*;
 
 /// In the order of the `Kit` parameter: projects store the place in this
-/// list, so new kits go at the end.
+/// list, so new kits go at the end, whatever their district.
 #[rustfmt::skip]
 pub static KITS: [Kit; 28] = [
     kit("Gratiot Avenue", "Neighbours through the wall: round kick, dry clap", Detroit, 0.0, CIRCUIT, -2.6),
@@ -191,6 +215,14 @@ pub static KITS: [Kit; 28] = [
     kit("149th Street", "The writers' bench, trains going by: wide, grainy, unreal", NewYork, -1.0, ROOM, -0.1),
 ];
 
+/// The kit `steps` further through town, district by district and round again.
+pub fn walk(k: usize, steps: isize) -> usize {
+    let mut town: Vec<usize> = (0..KITS.len()).collect();
+    town.sort_by_key(|&k| KITS[k].district as u8);
+    let here = town.iter().position(|&t| t == k).unwrap_or(0) as isize;
+    town[(here + steps).rem_euclid(town.len() as isize) as usize]
+}
+
 /// What kit `k` plays on `pad`.
 pub fn cast(k: usize, pad: usize) -> &'static Cast {
     &CASTS[k.min(KITS.len() - 1)][pad.min(PADS - 1)]
@@ -217,7 +249,7 @@ pub fn pad_of(note: u8, white: bool, k: usize) -> Option<usize> {
     {
         return Some(8 + p);
     }
-    let circuit = map == Map::Circuit;
+    let or = |circuit: usize, others: usize| if map == Map::Circuit { circuit } else { others };
     Some(match note {
         35 | 36 => 0,
         38 | 40 => 1,
@@ -226,15 +258,15 @@ pub fn pad_of(note: u8, white: bool, k: usize) -> Option<usize> {
         42 | 44 => 4,
         46 => 5,
         49 | 52 | 55 | 57 => 6,
-        51 | 53 | 59 => if circuit { 6 } else { 7 },
-        75..=77 => if circuit { 7 } else { 2 },
+        51 | 53 | 59 => or(6, 7),
+        75..=77 => or(7, 2),
         48 | 50 => 8,
         45 | 47 => 9,
         41 | 43 => 10,
         62 => 11,
-        63 => if circuit { 12 } else { 11 },
-        64 => if circuit { 13 } else { 12 },
-        56 => if circuit { 14 } else { 13 },
+        63 => or(12, 11),
+        64 => or(13, 12),
+        56 => or(14, 13),
         54 => 14,
         69 | 70 | 82 => 15,
         _ => return None,
@@ -259,7 +291,10 @@ mod tests {
             for pad in 0..PADS {
                 for white in [false, true] {
                     let n = note_of(pad, white, k);
-                    assert!(n.is_some_and(|n| pad_of(n, white, k) == Some(pad)), "kit {k} pad {pad} white {white}: {n:?}");
+                    assert!(
+                        n.is_some_and(|n| pad_of(n, white, k) == Some(pad)),
+                        "kit {k} pad {pad} white {white}: {n:?}"
+                    );
                 }
             }
         }
@@ -282,8 +317,20 @@ mod tests {
                 assert!(a.pads[..j].iter().all(|q| q.0 != p.0), "{}: {} twice", a.name, p.0);
             }
         }
-        // Every district has its kits, and they are listed district by district.
-        assert!(KITS.windows(2).all(|w| matches!(w[1].district as u8 - w[0].district as u8, 0 | 1)));
-        assert!(DISTRICTS.iter().enumerate().all(|(i, d)| d.0 as usize == i) && KITS[KITS.len() - 1].district as usize == DISTRICTS.len() - 1);
+        for (i, d) in DISTRICTS.iter().enumerate() {
+            assert!(d.0 as usize == i && KITS.iter().any(|k| k.district == d.0), "{}", d.1);
+        }
+    }
+
+    #[test]
+    fn a_walk_through_town_visits_every_kit_and_comes_home() {
+        let mut seen = vec![0];
+        while seen.len() < KITS.len() {
+            seen.push(walk(seen[seen.len() - 1], 1));
+        }
+        assert_eq!((walk(seen[KITS.len() - 1], 1), walk(0, -1)), (0, seen[KITS.len() - 1]));
+        assert!(seen.windows(2).all(|w| KITS[w[0]].district as u8 <= KITS[w[1]].district as u8));
+        seen.sort_unstable();
+        assert!(seen.iter().enumerate().all(|(i, &k)| i == k));
     }
 }

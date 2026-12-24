@@ -13,6 +13,7 @@ mod colour;
 mod parts;
 mod plan;
 mod spring;
+mod typeface;
 mod watch;
 
 use crate::dsp::PADS;
@@ -23,13 +24,17 @@ use board::Page;
 use colour::{Key, Look, ON_EPOXY, PRESSED, mix};
 use egui::epaint::{Mesh, TextShape};
 use egui::text::LayoutJob;
-use egui::{Align2, Color32, FontId, Id, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextFormat, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{
+    Align2, Color32, FontId, Id, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextFormat, Ui,
+    UiBuilder, Vec2, pos2, vec2,
+};
 use plan::{Label, Plan, Seat, cell, letters};
 use spring::{CALM, LIVELY, QUICK, Spring};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use truce::prelude::*;
 use truce_egui::{EditorUi, EguiEditor};
+use typeface::{display, text};
 use watch::Watch;
 
 type Ctx = PluginContext<TownParams>;
@@ -46,7 +51,14 @@ fn sized(params: Arc<TownParams>, size: (u32, u32), face: Face) -> EguiEditor<To
 }
 
 /// The pots of a pad: knob, name, and where it is neutral.
-const RACK: [(usize, &str, f32); KNOBS] = [(TUNE, "Tune", 0.5), (DECAY, "Decay", 0.5), (TONE, "Tone", 0.5), (AIR, "Air", 0.5), (LEVEL, "Level", 0.8), (PAN, "Pan", 0.5)];
+const RACK: [(usize, &str, f32); KNOBS] = [
+    (TUNE, "Tune", 0.5),
+    (DECAY, "Decay", 0.5),
+    (TONE, "Tone", 0.5),
+    (AIR, "Air", 0.5),
+    (LEVEL, "Level", 0.8),
+    (PAN, "Pan", 0.5),
+];
 /// The pots of the whole instrument, after the pad's.
 const ALL: [(P, &str, f32); 3] = [(P::Swing, "Swing", 0.0), (P::Drift, "Drift", 0.0), (P::Volume, "Volume", 0.8)];
 const POTS: usize = KNOBS + ALL.len();
@@ -149,13 +161,6 @@ impl Frame<'_> {
     }
 }
 
-fn text(size: f32) -> FontId {
-    FontId::proportional(size.max(1.0))
-}
-fn display(size: f32) -> FontId {
-    FontId::monospace(size.max(1.0))
-}
-
 fn wide(p: &Painter, s: &str, font: &FontId) -> f32 {
     p.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size().x
 }
@@ -186,6 +191,11 @@ enum Mark<'a> {
 
 impl EditorUi<TownParams> for Face {
     fn ui(&mut self, ui: &mut Ui, ctx: &Ctx) {
+        if !typeface::ready(ui) {
+            // A new window. It has something to write with in the next pass.
+            ui.add_plugin(watch::NoNews);
+            return;
+        }
         let dt = ui.input(|i| i.stable_dt).min(0.05);
         let mut moving = self.listen(ctx);
         moving |= self.light.step(dt, &CALM) | self.swap.step(dt, &CALM) | self.list.step(dt, &QUICK);
@@ -268,7 +278,12 @@ impl Face {
             s.to = ctx.get_param(id);
         }
         if first {
-            for s in [&mut self.light, &mut self.list].into_iter().chain(&mut self.frame).chain(&mut self.slides).chain(self.pads.iter_mut().map(|b| &mut b.chosen)) {
+            for s in [&mut self.light, &mut self.list]
+                .into_iter()
+                .chain(&mut self.frame)
+                .chain(&mut self.slides)
+                .chain(self.pads.iter_mut().map(|b| &mut b.chosen))
+            {
                 s.x = s.to;
             }
         }
@@ -345,8 +360,14 @@ impl Face {
                 let (tail, strong) = (13.0 * p.force * k as f32, (1.0 - k as f32 / 6.0).powi(2));
                 let s = parts::stretch(&c.wires[p.pad], p.at - tail - 13.0 * p.force, p.at - tail);
                 if s.len() > 1 {
-                    out.push(Shape::line(s.clone(), Stroke::new((1.4 + 3.0 * p.force) * c.pitch, lit.gamma_multiply(0.34 * strong))));
-                    out.push(Shape::line(s, Stroke::new(1.3 * c.pitch, mix(lit, Color32::WHITE, 0.75).gamma_multiply(strong))));
+                    out.push(Shape::line(
+                        s.clone(),
+                        Stroke::new((1.4 + 3.0 * p.force) * c.pitch, lit.gamma_multiply(0.34 * strong)),
+                    ));
+                    out.push(Shape::line(
+                        s,
+                        Stroke::new(1.3 * c.pitch, mix(lit, Color32::WHITE, 0.75).gamma_multiply(strong)),
+                    ));
                 }
             }
         }
@@ -358,14 +379,20 @@ impl Face {
     /// The name of the kit on its label, and what leads to the others.
     fn head(&mut self, f: &mut Frame, plan: &Plan) {
         let (kit, h, u) = (self.kit.unwrap_or(0), &plan.head, plan.u);
-        let (k, look, n) = (&KITS[kit], f.look, KITS.len());
+        let (k, look) = (&KITS[kit], f.look);
         let p = f.ui.painter().clone();
         let preset = presets::current(f.ctx.params());
         let (name, note) = preset.map_or((k.name, k.note), |p| (p.name, p.note));
 
         let (_, city, _, code) = DISTRICTS[k.district as usize];
         if let Some(c) = h.city {
-            p.text(c.left_center(), Align2::LEFT_CENTER, city, display(fit(&p, city, &display(15.0), c.width())), look.print);
+            p.text(
+                c.left_center(),
+                Align2::LEFT_CENTER,
+                city,
+                display(fit(&p, city, &display(15.0), c.width())),
+                look.print,
+            );
         }
         if let Some(s) = h.street {
             // The street has the name of its district at one end, and what
@@ -387,22 +414,38 @@ impl Face {
             let words = "64 modes, 24 bands, no samples";
             let size = fit(&p, words, &text(0.52 * s.chip.height()), s.chip.width() - 20.0);
             p.text(s.chip.center() + vec2(3.0, 0.0), Align2::CENTER_CENTER, words, text(size), ON_EPOXY);
-            p.text(s.resistor - vec2(0.0, 0.15 * s.long), Align2::CENTER_BOTTOM, format!("R{code}"), text((10.5 * u).max(10.0)), look.soft);
+            p.text(
+                s.resistor - vec2(0.0, 0.15 * s.long),
+                Align2::CENTER_BOTTOM,
+                format!("R{code}"),
+                text((10.5 * u).max(10.0)),
+                look.soft,
+            );
         }
 
         // The label is a button: it opens the directory.
         let letters = |size: f32| {
-            let format = TextFormat { font_id: display(size), color: PRESSED, extra_letter_spacing: 0.055 * size, ..Default::default() };
+            let format = TextFormat {
+                font_id: display(size),
+                color: PRESSED,
+                extra_letter_spacing: 0.055 * size,
+                ..Default::default()
+            };
             p.layout_job(LayoutJob::single_section(name.to_uppercase(), format))
         };
         let size = 0.62 * h.tape.height();
         let spare = 2.05 * size;
         let galley = letters(size);
-        let galley = if galley.size().x + spare > h.tape.width() { letters(size * (h.tape.width() - spare) / galley.size().x) } else { galley };
+        let galley = if galley.size().x + spare > h.tape.width() {
+            letters(size * (h.tape.width() - spare) / galley.size().x)
+        } else {
+            galley
+        };
         let long = galley.size().x + spare;
         let x = if h.left { h.tape.left() } else { h.tape.center().x - 0.5 * long };
         let r = Rect::from_min_size(pos2(x, h.tape.top() + 0.05 * h.tape.height()), vec2(long, 0.9 * h.tape.height()));
-        let resp = f.ui.interact(r.union(h.tape.shrink2(vec2(0.2 * h.tape.width(), 0.0))), Id::new("tape"), Sense::click());
+        let resp =
+            f.ui.interact(r.union(h.tape.shrink2(vec2(0.2 * h.tape.width(), 0.0))), Id::unique("tape"), Sense::click());
         let b = &mut self.buttons[TAPE];
         b.press.to = f32::from(u8::from(resp.is_pointer_button_down_on()));
         b.on.to = f32::from(u8::from(resp.hovered()));
@@ -416,7 +459,10 @@ impl Face {
         let fill = mix(look.tape, PRESSED, 0.10 * b.on.x);
         f.put(|o| parts::tape(o, r, fill));
         let left = pos2(r.left() + 0.42 * size, r.center().y - 0.5 * galley.size().y + 0.02 * size);
-        p.add(TextShape::new(left + vec2(0.0, 1.2), galley.clone(), PRESSED).with_override_text_color(Color32::from_black_alpha(110)));
+        p.add(
+            TextShape::new(left + vec2(0.0, 1.2), galley.clone(), PRESSED)
+                .with_override_text_color(Color32::from_black_alpha(110)),
+        );
         p.galley(left, galley, PRESSED);
         let along = Vec2::angled((0.5 - self.list.x) * std::f32::consts::PI);
         chevron(&p, pos2(r.right() - 0.75 * size, r.center().y), along, 0.24 * size, PRESSED);
@@ -424,7 +470,7 @@ impl Face {
         let before = self.button(f, h.steps[0], STEPS, false, &Mark::Before).clicked();
         let next = self.button(f, h.steps[1], STEPS + 1, false, &Mark::Next).clicked();
         if before || next {
-            Self::load(f.ctx, (kit + if next { 1 } else { n - 1 }) % n, None);
+            Self::load(f.ctx, kits::walk(kit, if next { 1 } else { -1 }), None);
         }
         if self.button(f, h.lamp, LAMP, false, &Mark::Lamp).clicked() {
             let d = &f.ctx.params().dark;
@@ -441,19 +487,27 @@ impl Face {
         let p = f.ui.painter().clone();
         let size = cell(plan.keys, 0).size();
         let small = size.x.min(size.y);
-        let (gap, radius, travel) = ((0.032 * small).max(2.0), (0.085 * small).clamp(4.0, 12.0), (0.075 * small).clamp(3.5, 10.0));
+        let (gap, radius, travel) =
+            ((0.032 * small).max(2.0), (0.085 * small).clamp(4.0, 12.0), (0.075 * small).clamp(3.5, 10.0));
 
         // A line on the board around the chosen key. It glides.
         let (first, col, row) = (cell(plan.keys, 0), self.frame[0].x, self.frame[1].x);
         let ring = first.translate(vec2(col * size.x, -row * size.y)).shrink(0.4 * gap);
-        p.rect_stroke(ring, parts::round(radius + gap), Stroke::new((0.022 * small).clamp(1.6, 3.0), PRESSED), StrokeKind::Inside);
+        p.rect_stroke(
+            ring,
+            parts::round(radius + gap),
+            Stroke::new((0.022 * small).clamp(1.6, 3.0), PRESSED),
+            StrokeKind::Inside,
+        );
 
         for k in 0..PADS {
             let (name, kind) = KITS[kit].pads[k];
             let r = cell(plan.keys, k);
-            let resp = f.ui.interact(r, Id::new(("pad", k)), Sense::click_and_drag());
+            let resp = f.ui.interact(r, Id::unique(("pad", k)), Sense::click_and_drag());
             let held = resp.is_pointer_button_down_on();
-            if let Some(to) = resp.interact_pointer_pos().filter(|_| held && f.ui.input(|i| i.pointer.primary_pressed())) {
+            if let Some(to) =
+                resp.interact_pointer_pos().filter(|_| held && f.ui.input(|i| i.pointer.primary_pressed()))
+            {
                 // Loud in the middle, soft at the rim.
                 let far = (2.0 * (to - r.center()) / r.size()).length().min(1.0);
                 params.stage.force.store((127.0 - 92.0 * far * far) as u32, Ordering::Relaxed);
@@ -472,20 +526,39 @@ impl Face {
             let face = parts::key(&mut out, r.shrink(gap), b.down.x, radius, travel, &key);
             let pad = (0.085 * small).max(4.5);
             let led = (0.034 * small).clamp(1.8, 4.0);
-            parts::led(&mut out, pos2(face.right() - pad - 0.6 * led, face.top() + pad + 0.8 * led), led, f.look.lamp, b.glow.max(0.32 * b.chosen.x));
+            parts::led(
+                &mut out,
+                pos2(face.right() - pad - 0.6 * led, face.top() + pad + 0.8 * led),
+                led,
+                f.look.lamp,
+                b.glow.max(0.32 * b.chosen.x),
+            );
             p.extend(out);
 
             // The note at the top, the name at the bottom, in two lines if
             // one is too long.
             let room = face.width() - 1.9 * pad;
             let size = (0.150 * small + 1.5).clamp(10.5, 21.0);
-            let lines: Vec<&str> = if fit(&p, name, &text(size), room) < 0.92 * size { name.split(' ').collect() } else { vec![name] };
+            let lines: Vec<&str> =
+                if fit(&p, name, &text(size), room) < 0.92 * size { name.split(' ').collect() } else { vec![name] };
             let size = lines.iter().map(|l| fit(&p, l, &text(size), room)).fold(size, f32::min);
             for (i, line) in lines.iter().rev().enumerate() {
-                p.text(pos2(face.left() + pad, face.bottom() - 0.72 * pad - i as f32 * 1.08 * size), Align2::LEFT_BOTTOM, line, text(size), key.ink);
+                p.text(
+                    pos2(face.left() + pad, face.bottom() - 0.72 * pad - i as f32 * 1.08 * size),
+                    Align2::LEFT_BOTTOM,
+                    line,
+                    text(size),
+                    key.ink,
+                );
             }
             if let Some(n) = kits::note_of(k, white, kit) {
-                p.text(pos2(face.left() + pad, face.top() + 0.62 * pad), Align2::LEFT_TOP, note_name(n), text((0.76 * size).max(9.5)), mix(key.face, key.ink, 0.68));
+                p.text(
+                    pos2(face.left() + pad, face.top() + 0.62 * pad),
+                    Align2::LEFT_TOP,
+                    note_name(n),
+                    text((0.76 * size).max(9.5)),
+                    mix(key.face, key.ink, 0.68),
+                );
             }
         }
     }
@@ -508,7 +581,10 @@ impl Face {
         b.on.to = f32::from(u8::from(touched));
         let there = b.on.x.clamp(0.0, 1.0);
         if there > 0.02 || touched {
-            let r = Rect::from_min_max(pos2(s.reset.right() - s.reset.width() * there.max(0.25), s.reset.top()), s.reset.max);
+            let r = Rect::from_min_max(
+                pos2(s.reset.right() - s.reset.width() * there.max(0.25), s.reset.top()),
+                s.reset.max,
+            );
             if self.button(f, r, RESET, touched, &Mark::Text(if there > 0.7 { "Reset" } else { "" })).clicked() {
                 for (knob, _, neutral) in RACK {
                     let id = IDS[pad][knob];
@@ -523,7 +599,9 @@ impl Face {
             let row = Rect::from_center_size(title.center(), vec2(title.width(), title.height().min(34.0)));
             let (a, b) = (wide(f.ui.painter(), name, &text(14.0)), wide(f.ui.painter(), "Groove", &text(14.0)));
             let split = row.left() + a + 0.5 * (row.width() - 5.0 - a - b);
-            for (k, (r, s)) in [(row.with_max_x(split), name), (row.with_min_x(split + 5.0), "Groove")].into_iter().enumerate() {
+            for (k, (r, s)) in
+                [(row.with_max_x(split), name), (row.with_min_x(split + 5.0), "Groove")].into_iter().enumerate()
+            {
                 if self.button(f, r, TABS + k, self.second == (k == 1), &Mark::Text(s)).clicked() {
                     self.second = k == 1;
                     f.moving = true;
@@ -564,64 +642,106 @@ impl Face {
         let opening = self.list.x < 1.0;
         let mut picked: Option<(usize, Option<&Preset>)> = None;
         f.ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
-            egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-                ui.set_width(r.width());
-                let p = ui.painter().clone();
-                let start = ui.max_rect().min;
-                let (inside, font) = (11.0, text(13.5));
-                let (high, step) = (24.0, 35.0);
-                let mut y = start.y;
-                for (district, title, about, _) in DISTRICTS {
-                    let kits = || KITS.iter().enumerate().filter(move |(_, k)| k.district == district);
-                    let look = Look::new(kits().next().map_or(0, |k| k.0), light);
-                    // First where everything goes, then the board under it.
-                    let mut places = Vec::new();
-                    let (mut x, top) = (start.x + inside, y + 32.0);
-                    y = top;
-                    let mut seat = |name: &str, new_line: bool, y: &mut f32| {
-                        let w = wide(&p, name, &font) + 25.0;
-                        if new_line || x + w > start.x + r.width() - inside {
-                            (x, *y) = (start.x + inside, *y + step);
+            egui::ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.set_width(r.width());
+                    let p = ui.painter().clone();
+                    let start = ui.max_rect().min;
+                    let (inside, font) = (11.0, text(13.5));
+                    let (high, step) = (24.0, 35.0);
+                    let mut y = start.y;
+                    for (district, title, about, _) in DISTRICTS {
+                        let kits = || KITS.iter().enumerate().filter(move |(_, k)| k.district == district);
+                        let look = Look::new(kits().next().map_or(0, |k| k.0), light);
+                        // First where everything goes, then the board under it.
+                        let mut places = Vec::new();
+                        let (mut x, top) = (start.x + inside, y + 32.0);
+                        y = top;
+                        let mut seat = |name: &str, new_line: bool, y: &mut f32| {
+                            let w = wide(&p, name, &font) + 25.0;
+                            if new_line || x + w > start.x + r.width() - inside {
+                                (x, *y) = (start.x + inside, *y + step);
+                            }
+                            x += w + 8.0;
+                            Rect::from_min_size(pos2(x - w - 8.0, *y), vec2(w, high))
+                        };
+                        for (k, kit) in kits() {
+                            places.push((seat(kit.name, false, &mut y), k, None));
                         }
-                        x += w + 8.0;
-                        Rect::from_min_size(pos2(x - w - 8.0, *y), vec2(w, high))
-                    };
-                    for (k, kit) in kits() {
-                        places.push((seat(kit.name, false, &mut y), k, None));
-                    }
-                    for (i, q) in PRESETS.iter().filter(|q| KITS[q.kit()].district == district).enumerate() {
-                        places.push((seat(q.name, i == 0, &mut y), q.kit(), Some(q)));
-                    }
-                    let end = y + high + inside;
-                    let mut out = Vec::new();
-                    board::offcut(&mut out, Rect::from_min_max(pos2(start.x, top - 32.0), pos2(start.x + r.width(), end)), &look);
-                    p.extend(out);
-                    let t = p.text(pos2(start.x + inside, top - 24.0), Align2::LEFT_TOP, title, display(15.5), look.print);
-                    let size = fit(&p, about, &text(12.0), start.x + r.width() - inside - t.right() - 8.0);
-                    p.text(t.right_bottom() + vec2(8.0, -0.8), Align2::LEFT_BOTTOM, about, text(size), look.soft);
-                    for (place, k, preset) in places {
-                        let on = k == current && preset.map(|q| q.name) == chosen;
-                        if opening && on {
-                            ui.scroll_to_rect(place.expand(46.0), None);
+                        for (i, q) in PRESETS.iter().filter(|q| KITS[q.kit()].district == district).enumerate() {
+                            places.push((seat(q.name, i == 0, &mut y), q.kit(), Some(q)));
                         }
-                        let resp = ui.interact(place.expand(3.0), Id::new(("place", k, preset.map(|q| q.name))), Sense::click());
-                        let name = preset.map_or(KITS[k].name, |q| q.name);
+                        let end = y + high + inside;
                         let mut out = Vec::new();
-                        let fill = if preset.is_some() { look.tape } else { look.epoxy };
-                        let fill = mix(fill, Color32::WHITE, if resp.is_pointer_button_down_on() { 0.22 } else if resp.hovered() { 0.12 } else { 0.0 });
-                        if preset.is_some() { parts::tape(&mut out, place, fill) } else { parts::chip(&mut out, place, fill, &look) }
-                        parts::led(&mut out, pos2(place.right() - 8.0, place.top() + 7.5), 2.4, look.lamp, f32::from(u8::from(on)));
+                        board::offcut(
+                            &mut out,
+                            Rect::from_min_max(pos2(start.x, top - 32.0), pos2(start.x + r.width(), end)),
+                            &look,
+                        );
                         p.extend(out);
-                        let ink = if on || preset.is_some() { PRESSED } else { ON_EPOXY };
-                        p.text(pos2(place.left() + 9.0, place.center().y), Align2::LEFT_CENTER, name, font.clone(), ink);
-                        if resp.clicked() {
-                            picked = Some((k, preset));
+                        let t = p.text(
+                            pos2(start.x + inside, top - 24.0),
+                            Align2::LEFT_TOP,
+                            title,
+                            display(15.5),
+                            look.print,
+                        );
+                        let size = fit(&p, about, &text(12.0), start.x + r.width() - inside - t.right() - 8.0);
+                        p.text(t.right_bottom() + vec2(8.0, -0.8), Align2::LEFT_BOTTOM, about, text(size), look.soft);
+                        for (place, k, preset) in places {
+                            let on = k == current && preset.map(|q| q.name) == chosen;
+                            if opening && on {
+                                ui.scroll_to_rect(place.expand(46.0), None);
+                            }
+                            let resp = ui.interact(
+                                place.expand(3.0),
+                                Id::unique(("place", k, preset.map(|q| q.name))),
+                                Sense::click(),
+                            );
+                            let name = preset.map_or(KITS[k].name, |q| q.name);
+                            let mut out = Vec::new();
+                            let fill = if preset.is_some() { look.tape } else { look.epoxy };
+                            let fill = mix(
+                                fill,
+                                Color32::WHITE,
+                                if resp.is_pointer_button_down_on() {
+                                    0.22
+                                } else if resp.hovered() {
+                                    0.12
+                                } else {
+                                    0.0
+                                },
+                            );
+                            if preset.is_some() {
+                                parts::tape(&mut out, place, fill)
+                            } else {
+                                parts::chip(&mut out, place, fill, &look)
+                            }
+                            parts::led(
+                                &mut out,
+                                pos2(place.right() - 8.0, place.top() + 7.5),
+                                2.4,
+                                look.lamp,
+                                f32::from(u8::from(on)),
+                            );
+                            p.extend(out);
+                            let ink = if on || preset.is_some() { PRESSED } else { ON_EPOXY };
+                            p.text(
+                                pos2(place.left() + 9.0, place.center().y),
+                                Align2::LEFT_CENTER,
+                                name,
+                                font.clone(),
+                                ink,
+                            );
+                            if resp.clicked() {
+                                picked = Some((k, preset));
+                            }
                         }
+                        y = end + 9.0;
                     }
-                    y = end + 9.0;
-                }
-                ui.allocate_space(vec2(r.width(), y - start.y));
-            });
+                    ui.allocate_space(vec2(r.width(), y - start.y));
+                });
         });
         if let Some((k, preset)) = picked {
             Self::load(f.ctx, k, preset);
@@ -631,7 +751,7 @@ impl Face {
 
     /// A small key: down while pressed, half down while on.
     fn button(&mut self, f: &mut Frame, r: Rect, slot: usize, on: bool, mark: &Mark) -> Response {
-        let resp = f.ui.interact(r, Id::new(("button", slot)), Sense::click());
+        let resp = f.ui.interact(r, Id::unique(("button", slot)), Sense::click());
         let b = &mut self.buttons[slot];
         b.press.to = f32::from(u8::from(resp.is_pointer_button_down_on()));
         b.on.to = f32::from(u8::from(on));
@@ -639,12 +759,20 @@ impl Face {
         let (g, h) = (&f.look.grey, r.height());
         // The page that is open has its key down; "Reset" is only there or not.
         let depth = b.press.x.max(if slot == RESET { 0.0 } else { 0.55 * b.on.x });
-        let mut face = if slot == TABS || slot == TABS + 1 { mix(mix(g.face, g.side, 0.30), g.face, b.on.x) } else { g.face };
+        let mut face =
+            if slot == TABS || slot == TABS + 1 { mix(mix(g.face, g.side, 0.30), g.face, b.on.x) } else { g.face };
         if resp.hovered() {
             face = mix(face, Color32::WHITE, 0.14);
         }
         let mut out = Vec::with_capacity(8);
-        let face = parts::key(&mut out, r.shrink(1.0), depth, (0.13 * h).clamp(3.0, 7.0), (0.10 * h).clamp(2.5, 6.0), &Key { face, ..*g });
+        let face = parts::key(
+            &mut out,
+            r.shrink(1.0),
+            depth,
+            (0.13 * h).clamp(3.0, 7.0),
+            (0.10 * h).clamp(2.5, 6.0),
+            &Key { face, ..*g },
+        );
         let p = f.ui.painter().clone();
         p.extend(out);
         let c = face.center();
@@ -673,7 +801,7 @@ impl Face {
     fn switch(&mut self, f: &mut Frame, r: Rect, k: usize, ink: Color32) {
         let (id, names) = SWITCHES[k];
         let on = f.ctx.get_param(id) > 0.5;
-        let resp = f.ui.interact(r, Id::new(("switch", k)), Sense::click());
+        let resp = f.ui.interact(r, Id::unique(("switch", k)), Sense::click());
         let p = f.ui.painter().clone();
         let h = (0.52 * r.height()).clamp(16.0, 23.0);
         let body = vec2(1.9 * h, h);
@@ -685,7 +813,15 @@ impl Face {
         let left = r.center().x - 0.5 * (a + b + body.x + 14.0);
         let place = Rect::from_min_size(pos2(left + a + 7.0, r.center().y - 0.5 * h), body);
         if resp.clicked() {
-            let to = resp.interact_pointer_pos().map_or(!on, |to| if to.x < place.left() { false } else if to.x > place.right() { true } else { !on });
+            let to = resp.interact_pointer_pos().map_or(!on, |to| {
+                if to.x < place.left() {
+                    false
+                } else if to.x > place.right() {
+                    true
+                } else {
+                    !on
+                }
+            });
             if to != on {
                 f.ctx.automate(id, f64::from(u8::from(to)));
                 f.moving = true;
@@ -694,7 +830,13 @@ impl Face {
         f.put(|o| parts::slide(o, place, self.slides[k].x, &f.look));
         let ground = if ink == f.look.print { f.look.lacquer } else { f.look.rail };
         for (n, x, lit) in [(names[0], left, !on), (names[1], place.right() + 7.0, on)] {
-            p.text(pos2(x, r.center().y), Align2::LEFT_CENTER, n, text(size), if lit { ink } else { mix(ink, ground, 0.34) });
+            p.text(
+                pos2(x, r.center().y),
+                Align2::LEFT_CENTER,
+                n,
+                text(size),
+                if lit { ink } else { mix(ink, ground, 0.34) },
+            );
         }
     }
 
@@ -709,7 +851,7 @@ impl Face {
         } else {
             (ALL[slot - KNOBS], f.look.neon)
         };
-        let resp = f.ui.interact(s.hit, Id::new(("pot", slot)), Sense::click_and_drag());
+        let resp = f.ui.interact(s.hit, Id::unique(("pot", slot)), Sense::click_and_drag());
         let now = ctx.get_param(id);
         let down = resp.is_pointer_button_down_on();
         if down && self.held.is_none_or(|h| h.0 != slot) {
@@ -766,7 +908,13 @@ impl Face {
                 let top = s.at.y + 1.16 * s.r + 4.0;
                 let put = |s_: &str, line: usize, colour: Color32| {
                     let size = fit(p, s_, &text(size), s.hit.width() - 4.0);
-                    p.text(pos2(s.at.x, top + (line as f32 + 0.5) * 1.18 * size), Align2::CENTER_CENTER, s_, text(size), colour);
+                    p.text(
+                        pos2(s.at.x, top + (line as f32 + 0.5) * 1.18 * size),
+                        Align2::CENTER_CENTER,
+                        s_,
+                        text(size),
+                        colour,
+                    );
                 };
                 if lines == 2 {
                     put(name, 0, ink);
@@ -790,7 +938,13 @@ impl Face {
                 let room = s.hit.right() - x - 2.0;
                 let size = (0.52 * s.r + 3.0).clamp(11.5, 16.0);
                 for (s_, up, colour) in [(name, -0.56, ink), (value.as_str(), 0.60, soft)] {
-                    p.text(pos2(x, s.at.y + up * 1.1 * size), Align2::LEFT_CENTER, s_, text(fit(p, s_, &text(size), room)), colour);
+                    p.text(
+                        pos2(x, s.at.y + up * 1.1 * size),
+                        Align2::LEFT_CENTER,
+                        s_,
+                        text(fit(p, s_, &text(size), room)),
+                        colour,
+                    );
                 }
             }
         }
@@ -827,6 +981,7 @@ mod tests {
         face: Face,
         size: Vec2,
         time: f64,
+        held: egui::Modifiers,
         /// When the last frame asked for the next one.
         next: Duration,
     }
@@ -852,16 +1007,36 @@ mod tests {
                 params.clone(),
             )
             .with_params(params.clone());
-            let mut b = Self { params, ctx, egui: egui::Context::default(), face: Face::default(), size: vec2(w, h), time: 0.0, next: Duration::ZERO };
+            let mut b = Self {
+                params,
+                ctx,
+                egui: egui::Context::default(),
+                face: Face::default(),
+                size: vec2(w, h),
+                time: 0.0,
+                held: egui::Modifiers::default(),
+                next: Duration::ZERO,
+            };
             b.wait(1.0);
             b
         }
 
-        fn frame(&mut self, events: Vec<egui::Event>) {
+        fn frame(&mut self, mut events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
             self.time += 1.0 / 60.0;
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), focused: true, events, ..Default::default() };
-            let out = self.egui.run_ui(input, |ui| self.face.ui(ui, &self.ctx));
+            // As the framework does it.
+            events.push(egui::Event::ModifiersChanged(self.held));
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                time: Some(self.time),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            let mut out = self.egui.run_ui(input, |ui| self.face.ui(ui, &self.ctx));
+            // The letters would go to a graphics card now. There is none.
+            out.textures_delta.clear();
             self.next = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            out.shapes
         }
 
         fn wait(&mut self, seconds: f64) {
@@ -872,7 +1047,12 @@ mod tests {
 
         fn press(&mut self, pos: Pos2, pressed: bool) {
             self.frame(vec![egui::Event::PointerMoved(pos)]);
-            self.frame(vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() }]);
+            self.frame(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }]);
         }
 
         fn click(&mut self, pos: Pos2) {
@@ -921,7 +1101,8 @@ mod tests {
             let mut b = Bench::new(w, h);
             let plan = b.plan();
             b.params.pad.store(6);
-            let mut seats: Vec<(Seat, P, f32, bool)> = plan.pots.iter().zip(RACK).map(|(s, (k, _, n))| (*s, IDS[6][k], n, false)).collect();
+            let mut seats: Vec<(Seat, P, f32, bool)> =
+                plan.pots.iter().zip(RACK).map(|(s, (k, _, n))| (*s, IDS[6][k], n, false)).collect();
             seats.extend(plan.groove.iter().zip(ALL).map(|(s, (id, _, n))| (*s, id, n, plan.rail.is_none())));
             for (seat, id, neutral, second) in seats {
                 b.face.second = second;
@@ -965,10 +1146,8 @@ mod tests {
         b.wait(0.5);
         let before = tune(&b);
         b.press(at, true);
-        b.time += 1.0 / 60.0;
-        let shift = egui::Modifiers { shift: true, ..Default::default() };
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, b.size)), time: Some(b.time), focused: true, modifiers: shift, events: vec![egui::Event::PointerMoved(at - vec2(0.0, 40.0))], ..Default::default() };
-        let _ = b.egui.run_ui(input, |ui| b.face.ui(ui, &b.ctx));
+        b.held = egui::Modifiers { shift: true, ..Default::default() };
+        b.frame(vec![egui::Event::PointerMoved(at - vec2(0.0, 40.0))]);
         let step = tune(&b) - before;
         assert!((0.2..0.8).contains(&step), "{step}");
     }
@@ -996,15 +1175,18 @@ mod tests {
             let mut b = Bench::new(w, h);
             let [before, next] = b.plan().head.steps.map(|r| r.center());
             b.params.set_plain(P::Swing.into(), 0.6);
-            for k in 1..=KITS.len() {
+            let mut at = 0;
+            for _ in 0..KITS.len() {
                 // What was turned belongs to the kit and leaves with it.
                 b.params.set_plain(IDS[3][DECAY].into(), 0.5);
                 b.click(next);
-                assert_eq!(b.params.kit_index(), k % KITS.len());
+                at = kits::walk(at, 1);
+                assert_eq!(b.params.kit_index(), at);
                 assert!((0..PADS).all(|p| !b.params.touched(p)));
             }
+            assert_eq!(at, 0);
             b.click(before);
-            assert_eq!(b.params.kit_index(), KITS.len() - 1);
+            assert_eq!(b.params.kit_index(), kits::walk(0, -1));
             // What belongs to the instrument stays.
             assert!((b.params.get_plain(P::Swing.into()).unwrap() - 0.6).abs() < 1e-3);
         }
@@ -1021,7 +1203,13 @@ mod tests {
             b.wait(0.5);
             let sheet = plan.sheet.all;
             let roll = |b: &mut Bench, y: f32| {
-                b.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, y), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::default() }]);
+                b.frame(vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, y),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::default(),
+                }]);
                 b.wait(0.3);
             };
             // It opened where the current kit is, the last: roll through it
@@ -1109,10 +1297,13 @@ mod tests {
             let mut triangles = 0;
             for n in 0..600 {
                 each(&b.params, n);
-                b.time += 1.0 / 60.0;
-                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, b.size)), time: Some(b.time), focused: true, ..Default::default() };
-                let out = b.egui.run_ui(input, |ui| b.face.ui(ui, &b.ctx));
-                triangles = b.egui.tessellate(out.shapes, 2.0).iter().map(|c| if let egui::epaint::Primitive::Mesh(m) = &c.primitive { m.indices.len() / 3 } else { 0 }).sum::<usize>();
+                let shapes = b.frame(vec![]);
+                triangles = b
+                    .egui
+                    .tessellate(shapes, 2.0)
+                    .iter()
+                    .map(|c| if let egui::epaint::Primitive::Mesh(m) = &c.primitive { m.indices.len() / 3 } else { 0 })
+                    .sum::<usize>();
             }
             println!("{name}: {:.2} ms a frame, {triangles} triangles", t.elapsed().as_secs_f64() * 1000.0 / 600.0);
         };

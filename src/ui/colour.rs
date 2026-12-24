@@ -18,7 +18,11 @@ pub fn oklch((l, mut c, h): Lch) -> Color32 {
         let p = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
         let q = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
         let r = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
-        rgb = [4.076_741_7 * p - 3.307_711_6 * q + 0.230_969_94 * r, -1.268_438 * p + 2.609_757_4 * q - 0.341_319_4 * r, -0.004_196_086_3 * p - 0.703_418_6 * q + 1.707_614_7 * r];
+        rgb = [
+            4.076_741_7 * p - 3.307_711_6 * q + 0.230_969_94 * r,
+            -1.268_438 * p + 2.609_757_4 * q - 0.341_319_4 * r,
+            -0.004_196_086_3 * p - 0.703_418_6 * q + 1.707_614_7 * r,
+        ];
         if rgb.iter().all(|x| (-0.002..=1.002).contains(x)) {
             break;
         }
@@ -248,7 +252,13 @@ impl Look {
         let key = |c: Lch, rest: f32| {
             let face = at(c, rest);
             let bright = |l: f32, more: f32| oklch((l, (c.1 * more).min(0.19), c.2));
-            Key { face, side: mix(face, Color32::BLACK, 0.42), ink: ink(face, INK, PAPER), lit: bright(c.0.max(0.80), 1.15), wire: at((c.0 * 0.86, c.1, c.2), 0.52) }
+            Key {
+                face,
+                side: mix(face, Color32::BLACK, 0.42),
+                ink: ink(face, INK, PAPER),
+                lit: bright(c.0.max(0.80), 1.15),
+                wire: at((c.0 * 0.86, c.1, c.2), 0.52),
+            }
         };
         let street = at(turned(b.street, 0.0, 1.0), 0.88);
         let rail = at((0.835, 0.007, 245.0), 0.42);
@@ -323,7 +333,11 @@ mod tests {
         for (i, a) in BOARDS.iter().enumerate() {
             for b in &BOARDS[..i] {
                 let (p, q) = (oklch(a.lacquer), oklch(b.lacquer));
-                let apart = [(p.r(), q.r()), (p.g(), q.g()), (p.b(), q.b())].iter().map(|&(x, y)| (f32::from(x) - f32::from(y)).powi(2)).sum::<f32>().sqrt();
+                let apart = [(p.r(), q.r()), (p.g(), q.g()), (p.b(), q.b())]
+                    .iter()
+                    .map(|&(x, y)| (f32::from(x) - f32::from(y)).powi(2))
+                    .sum::<f32>()
+                    .sqrt();
                 assert!(apart > 60.0, "{apart}");
             }
         }

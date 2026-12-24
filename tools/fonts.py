@@ -17,7 +17,7 @@ from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables._k_e_r_n import KernTable_format_0
 from fontTools.varLib import instancer
 
-OUT = Path(__file__).resolve().parents[1] / "vendor/epaint_default_fonts/fonts"
+OUT = Path(__file__).resolve().parents[1] / "src/ui/fonts"
 LETTERS = "".join(map(chr, range(32, 127))) + "−±×–—’“”·…°"
 
 

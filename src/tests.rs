@@ -34,7 +34,13 @@ fn one(p: &TownParams, pad: usize, seconds: f64, fs: f64) -> [Vec<f32>; 2] {
 /// without the gate), for 48 kHz.
 fn loudness(out: &[Vec<f32>; 2]) -> f64 {
     let filtered = |x: &[f32]| {
-        let stages = [([1.535_124_859_586_97, -2.691_696_189_406_38, 1.198_392_810_852_85], [-1.690_659_293_182_41, 0.732_480_774_215_85]), ([1.0, -2.0, 1.0], [-1.990_047_454_833_98, 0.990_072_250_366_21])];
+        let stages = [
+            (
+                [1.535_124_859_586_97, -2.691_696_189_406_38, 1.198_392_810_852_85],
+                [-1.690_659_293_182_41, 0.732_480_774_215_85],
+            ),
+            ([1.0, -2.0, 1.0], [-1.990_047_454_833_98, 0.990_072_250_366_21]),
+        ];
         let mut y: Vec<f64> = x.iter().map(|v| f64::from(*v)).collect();
         for (b, a) in stages {
             let (mut p, mut q) = (0.0, 0.0);
@@ -89,7 +95,13 @@ fn the_parameter_calls_the_kits_by_their_names() {
 
 #[test]
 fn untouched_it_is_silent() {
-    let r = driver!(Plugin).sample_rate(FS).channels(2).block_size(256).duration(Duration::from_millis(300)).input(InputSource::Silence).run();
+    let r = driver!(Plugin)
+        .sample_rate(FS)
+        .channels(2)
+        .block_size(256)
+        .duration(Duration::from_millis(300))
+        .input(InputSource::Silence)
+        .run();
     assert!(peak(&r.output[0]) == 0.0 && peak(&r.output[1]) == 0.0);
 }
 
@@ -133,7 +145,12 @@ fn every_kit_is_as_loud_as_the_others() {
 fn how_loud_the_presets_are() {
     for q in &PRESETS {
         let out = demo::play(&presets::loaded(0, Some(q)), &demo::beat(), 4.3, FS, 256);
-        println!("{:22} {:+.1} LU, peak {:.1} dB", q.name, loudness(&out) - LOUD, 2.0 * db(f64::from(peak(&out[0]).max(peak(&out[1])))));
+        println!(
+            "{:22} {:+.1} LU, peak {:.1} dB",
+            q.name,
+            loudness(&out) - LOUD,
+            2.0 * db(f64::from(peak(&out[0]).max(peak(&out[1]))))
+        );
     }
 }
 
@@ -145,7 +162,12 @@ fn trims() {
         let out = demo::play(&with_kit(k), &demo::beat(), 4.3, FS, 256);
         let (loud, top) = (loudness(&out), peak(&out[0]).max(peak(&out[1])));
         let trim = f64::from(kit.trim) + LOUD - loud;
-        println!("{k:2} {:19} trim {trim:+.1}  ({loud:.1} LUFS, peak {:.1} dB, then {:.1})", kit.name, 2.0 * db(f64::from(top)), 2.0 * db(f64::from(top)) + trim - f64::from(kit.trim));
+        println!(
+            "{k:2} {:19} trim {trim:+.1}  ({loud:.1} LUFS, peak {:.1} dB, then {:.1})",
+            kit.name,
+            2.0 * db(f64::from(top)),
+            2.0 * db(f64::from(top)) + trim - f64::from(kit.trim)
+        );
     }
 }
 
@@ -157,7 +179,11 @@ fn block_size_does_not_change_the_sound() {
         let whole = demo::play(&p, &demo::beat(), 2.5, FS, 512);
         for block in [1, 37, 64, 480] {
             let cut = demo::play(&p, &demo::beat(), 2.5, FS, block);
-            let off = whole[0].iter().zip(&cut[0]).chain(whole[1].iter().zip(&cut[1])).fold(0.0f32, |a, (x, y)| a.max((x - y).abs()));
+            let off = whole[0]
+                .iter()
+                .zip(&cut[0])
+                .chain(whole[1].iter().zip(&cut[1]))
+                .fold(0.0f32, |a, (x, y)| a.max((x - y).abs()));
             assert!(off < 1e-6, "kit {k}, blocks of {block}: {off:e}");
         }
     }
@@ -171,14 +197,17 @@ fn the_sample_rate_does_not_change_the_sound() {
     let low = |x: &[f32], fs: f64| {
         let a = 1.0 - (-std::f64::consts::TAU * 6_000.0 / fs).exp();
         let mut z = [0.0f64; 3];
-        let sum: f64 = x.iter().map(|v| {
-            let mut y = f64::from(*v);
-            for s in &mut z {
-                *s += a * (y - *s);
-                y = *s;
-            }
-            y * y
-        }).sum();
+        let sum: f64 = x
+            .iter()
+            .map(|v| {
+                let mut y = f64::from(*v);
+                for s in &mut z {
+                    *s += a * (y - *s);
+                    y = *s;
+                }
+                y * y
+            })
+            .sum();
         sum / fs
     };
     let all = |k: usize| {
@@ -379,7 +408,11 @@ fn every_preset_sounds_and_stays_bounded() {
         for pad in 0..PADS {
             let [l, r] = one(&p, pad, 1.5, FS);
             let top = peak(&l).max(peak(&r));
-            assert!((0.01..1.0).contains(&top) && l.iter().chain(&r).all(|v| v.is_finite()), "{}, pad {pad}: peak {top}", q.name);
+            assert!(
+                (0.01..1.0).contains(&top) && l.iter().chain(&r).all(|v| v.is_finite()),
+                "{}, pad {pad}: peak {top}",
+                q.name
+            );
         }
     }
     // A kit as it comes is not a preset.
@@ -410,17 +443,6 @@ fn a_new_kit_leaves_no_ghosts() {
     assert!(peak(&x[10_208..19_200]) == 0.0, "{}", peak(&x[10_208..19_200]));
     assert!(step(&x[9_600..10_208]) <= 1.05 * step(&x[9_000..9_600]));
     assert!(peak(&x[19_200..]) > 0.05);
-}
-
-#[test]
-fn small_numbers_are_flushed_only_while_the_drums_play() {
-    let tiny = || std::hint::black_box(1e-38f32) * std::hint::black_box(0.01);
-    assert!(tiny() > 0.0);
-    {
-        let _guard = denormals::NoDenormals::new();
-        assert!(tiny() == 0.0);
-    }
-    assert!(tiny() > 0.0, "the host gets its processor back as it was");
 }
 
 #[test]
@@ -551,7 +573,12 @@ fn cost() {
     let three = [12, 23, 0];
     for k in three {
         let (a, b) = (run(k, &turn), run(k, &beat));
-        println!("{:18} every pad in turn {a:5.0} x real time ({:.3} %), hats, kick and snare {b:5.0} x ({:.3} %)", KITS[k].name, 100.0 / a, 100.0 / b);
+        println!(
+            "{:18} every pad in turn {a:5.0} x real time ({:.3} %), hats, kick and snare {b:5.0} x ({:.3} %)",
+            KITS[k].name,
+            100.0 / a,
+            100.0 / b
+        );
     }
     // All sixteen at once: the mean over 1.2 s and the worst 64 samples, each the best of nine.
     for k in three {
@@ -570,7 +597,12 @@ fn cost() {
             }
         }
         let share = 100.0 * FS / 64.0;
-        println!("{:18} all sixteen at once: mean {:.2} %, worst block {:.2} %", KITS[k].name, best.iter().sum::<f64>() / best.len() as f64 * share, best.iter().fold(0.0f64, |a, b| a.max(*b)) * share);
+        println!(
+            "{:18} all sixteen at once: mean {:.2} %, worst block {:.2} %",
+            KITS[k].name,
+            best.iter().sum::<f64>() / best.len() as f64 * share,
+            best.iter().fold(0.0f64, |a, b| a.max(*b)) * share
+        );
     }
     println!("an instance keeps {} bytes", Engine::new(FS).memory());
 }
@@ -578,12 +610,20 @@ fn cost() {
 /// Nothing recorded: a drum is at most a thousand numbers.
 #[test]
 fn drums_are_numbers_and_few() {
-    let mut drums: Vec<&dsp::body::Body> = (0..KITS.len()).flat_map(|k| (0..PADS).map(move |p| cast(k, p).body)).collect();
+    let mut drums: Vec<&dsp::body::Body> =
+        (0..KITS.len()).flat_map(|k| (0..PADS).map(move |p| cast(k, p).body)).collect();
     drums.sort_by_key(|b| std::ptr::from_ref(*b) as usize);
     drums.dedup_by_key(|b| std::ptr::from_ref(*b) as usize);
     let numbers: Vec<usize> = drums.iter().map(|b| b.numbers()).collect();
-    let bytes: usize = drums.iter().map(|b| size_of_val(*b) + size_of_val(b.modes) + size_of_val(b.times) + size_of_val(b.air)).sum();
-    println!("{} drums, {} numbers in {bytes} bytes; {} to {} numbers a drum", drums.len(), numbers.iter().sum::<usize>(), numbers.iter().min().unwrap(), numbers.iter().max().unwrap());
+    let bytes: usize =
+        drums.iter().map(|b| size_of_val(*b) + size_of_val(b.modes) + size_of_val(b.times) + size_of_val(b.air)).sum();
+    println!(
+        "{} drums, {} numbers in {bytes} bytes; {} to {} numbers a drum",
+        drums.len(),
+        numbers.iter().sum::<usize>(),
+        numbers.iter().min().unwrap(),
+        numbers.iter().max().unwrap()
+    );
     assert!(numbers.iter().all(|&n| n < 1000));
     for b in &drums {
         assert!(b.modes.len() <= 64 && b.times.len() == b.air.len() && b.times.windows(2).all(|w| w[0] < w[1]));

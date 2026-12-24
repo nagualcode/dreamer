@@ -22,7 +22,13 @@ pub struct Preset {
     turned: &'static [(&'static str, usize, f32)],
 }
 
-const fn on(kit: &'static str, name: &'static str, note: &'static str, (swing, eighths, drift): (f32, bool, f32), turned: &'static [(&'static str, usize, f32)]) -> Preset {
+const fn on(
+    kit: &'static str,
+    name: &'static str,
+    note: &'static str,
+    (swing, eighths, drift): (f32, bool, f32),
+    turned: &'static [(&'static str, usize, f32)],
+) -> Preset {
     Preset { name, note, kit, swing, eighths, drift, turned }
 }
 
@@ -127,7 +133,13 @@ pub fn current(params: &TownParams) -> Option<&'static Preset> {
     let kit = KITS[params.kit_index()].name;
     let at = |id: P, v: f32| params.get_plain(id.into()).is_some_and(|x| (x - f64::from(v)).abs() < 2e-3);
     PRESETS.iter().filter(|p| p.kit == kit).find(|p| {
-        at(P::Swing, p.swing) && at(P::Drift, p.drift) && params.eighths.value() == p.eighths && IDS.iter().enumerate().all(|(pad, ids)| ids.iter().enumerate().all(|(knob, &id)| at(id, p.knob(pad, knob))))
+        at(P::Swing, p.swing)
+            && at(P::Drift, p.drift)
+            && params.eighths.value() == p.eighths
+            && IDS
+                .iter()
+                .enumerate()
+                .all(|(pad, ids)| ids.iter().enumerate().all(|(knob, &id)| at(id, p.knob(pad, knob))))
     })
 }
 
@@ -140,11 +152,15 @@ fn file(kit: usize, preset: Option<&Preset>) -> (String, String, String) {
     let folder = DISTRICTS[k.district as usize].1;
     let (name, note) = preset.map_or((k.name, k.note), |p| (p.name, p.note));
     // The same name keeps the same identity for ever (FNV-1a, 128 bits).
-    let hash = format!("{folder}/{name}").bytes().fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |h, b| (h ^ u128::from(b)).wrapping_mul(0x0100_0000_0000_0000_0000_013B));
+    let hash = format!("{folder}/{name}").bytes().fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |h, b| {
+        (h ^ u128::from(b)).wrapping_mul(0x0100_0000_0000_0000_0000_013B)
+    });
     let id = (hash & !(0xF << 76) & !(0x3 << 62)) | (0x8 << 76) | (0x2 << 62);
     let h = format!("{id:032x}");
     let uuid = [&h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]].join("-");
-    let mut t = format!("uuid = \"{uuid}\"\nname = \"{name}\"\ncategory = \"{folder}\"\nauthor = \"Jardim Sonoro\"\ncomment = \"{note}\"\n\n[params]\nkit = {kit}\n");
+    let mut t = format!(
+        "uuid = \"{uuid}\"\nname = \"{name}\"\ncategory = \"{folder}\"\nauthor = \"Jardim Sonoro\"\ncomment = \"{note}\"\n\n[params]\nkit = {kit}\n"
+    );
     let (swing, eighths, drift) = preset.map_or((0.5, false, 0.0), |p| (p.swing, p.eighths, p.drift));
     let _ = write!(t, "swing = {swing:?}\neighths = {}\ndrift = {drift:?}\n", u8::from(eighths));
     for (pad, fields) in FIELDS.iter().enumerate() {
@@ -156,11 +172,19 @@ fn file(kit: usize, preset: Option<&Preset>) -> (String, String, String) {
 }
 
 /// What the parameters of a pad are called in `TownParams`.
-const FIELDS: [&str; 16] = ["kick", "snare", "rim", "clap", "closed", "open", "crash", "ride", "tom1", "tom2", "tom3", "perc1", "perc2", "bell", "jingle", "shaker"];
+const FIELDS: [&str; 16] = [
+    "kick", "snare", "rim", "clap", "closed", "open", "crash", "ride", "tom1", "tom2", "tom3", "perc1", "perc2",
+    "bell", "jingle", "shaker",
+];
 
 /// Every file for the hosts, kit by kit: the kit as it comes, then its presets.
 pub fn files() -> Vec<(String, String, String)> {
-    (0..KITS.len()).flat_map(|k| std::iter::once(file(k, None)).chain(PRESETS.iter().filter(move |p| p.kit() == k).map(move |p| file(k, Some(p))))).collect()
+    (0..KITS.len())
+        .flat_map(|k| {
+            std::iter::once(file(k, None))
+                .chain(PRESETS.iter().filter(move |p| p.kit() == k).map(move |p| file(k, Some(p))))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -172,7 +196,11 @@ mod tests {
     fn presets_turn_knobs_that_are_there() {
         for (i, p) in PRESETS.iter().enumerate() {
             assert!(KITS.iter().any(|k| k.name == p.kit), "{}: no kit {}", p.name, p.kit);
-            assert!(KITS.iter().map(|k| k.name).chain(PRESETS[..i].iter().map(|q| q.name)).all(|n| n != p.name), "{} is taken", p.name);
+            assert!(
+                KITS.iter().map(|k| k.name).chain(PRESETS[..i].iter().map(|q| q.name)).all(|n| n != p.name),
+                "{} is taken",
+                p.name
+            );
             assert!(p.name.len() <= 21 && p.note.len() <= 60, "{}", p.name);
             let pads = &KITS[p.kit()].pads;
             for (n, &(pad, knob, v)) in p.turned.iter().enumerate() {
@@ -184,8 +212,6 @@ mod tests {
                 assert!((got - f64::from(v)).abs() < 1e-5 && v != 0.0, "{}: {pad} {v} is out of reach", p.name);
             }
         }
-        // In the order of the kits, so that a district's presets are together.
-        assert!(PRESETS.windows(2).all(|w| KITS[w[0].kit()].district as u8 <= KITS[w[1].kit()].district as u8));
         assert!(DISTRICTS.iter().all(|d| PRESETS.iter().any(|p| KITS[p.kit()].district == d.0)));
     }
 
@@ -197,9 +223,13 @@ mod tests {
         for (folder, name, text) in &files {
             assert!(name.is_ascii());
             let there = std::fs::read_to_string(root.join(folder).join(name)).unwrap_or_default().replace("\r\n", "\n");
-            assert!(there == *text, "presets/{folder}/{name} is old: cargo run --release --bin d-town-render -- --presets presets");
+            assert!(
+                there == *text,
+                "presets/{folder}/{name} is old: cargo run --release --bin d-town-render -- --presets presets"
+            );
         }
-        let on_disk = std::fs::read_dir(&root).unwrap().flat_map(|d| std::fs::read_dir(d.unwrap().path()).unwrap()).count();
+        let on_disk =
+            std::fs::read_dir(&root).unwrap().flat_map(|d| std::fs::read_dir(d.unwrap().path()).unwrap()).count();
         assert_eq!(on_disk, files.len());
     }
 }

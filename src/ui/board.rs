@@ -77,7 +77,10 @@ pub fn draw(plan: &Plan, kit: usize, page: Page, look: &Look, px: f32) -> Arc<Me
             let tint = if seed.roll() > 0.5 { Color32::from_white_alpha(20) } else { Color32::from_black_alpha(10) };
             o.push(Shape::line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0_f32, tint)));
         }
-        o.push(Shape::line_segment([r.left_top() + vec2(0.0, 0.6), r.right_top() + vec2(0.0, 0.6)], Stroke::new(1.3_f32, Color32::from_white_alpha(150))));
+        o.push(Shape::line_segment(
+            [r.left_top() + vec2(0.0, 0.6), r.right_top() + vec2(0.0, 0.6)],
+            Stroke::new(1.3_f32, Color32::from_white_alpha(150)),
+        ));
         let e = 0.20 * r.height();
         for (k, x) in [r.left() + 1.05 * e, r.right() - 1.05 * e].into_iter().enumerate() {
             screw(o, pos2(x, r.center().y), 0.42 * e, 0.4 + 0.9 * k as f32, look);
@@ -119,18 +122,45 @@ fn copper(o: &mut Shapes, plan: &Plan, board: Rect, kit: usize, page: Page, look
     let pitch = (4.4 * u).max(3.4);
 
     // Copper areas under the lacquer, their corners cut.
-    let cut = |r: Rect, c: f32| vec![r.left_top() + vec2(c, 0.0), r.right_top() - vec2(c, 0.0), r.right_top() + vec2(0.0, c), r.right_bottom() - vec2(0.0, c), r.right_bottom() - vec2(c, 0.0), r.left_bottom() + vec2(c, 0.0), r.left_bottom() - vec2(0.0, c), r.left_top() + vec2(0.0, c)];
+    let cut = |r: Rect, c: f32| {
+        vec![
+            r.left_top() + vec2(c, 0.0),
+            r.right_top() - vec2(c, 0.0),
+            r.right_top() + vec2(0.0, c),
+            r.right_bottom() - vec2(0.0, c),
+            r.right_bottom() - vec2(c, 0.0),
+            r.left_bottom() + vec2(c, 0.0),
+            r.left_bottom() - vec2(0.0, c),
+            r.left_top() + vec2(0.0, c),
+        ]
+    };
     let area = |o: &mut Shapes, r: Rect, c: f32| o.push(Shape::convex_polygon(cut(r, c), look.plane, Stroke::NONE));
     let deep = sheet.top() + (0.30 + 0.35 * seed.roll()) * sheet.height();
-    area(o, Rect::from_min_max(pos2(sheet.left() - 6.0, plan.sheet.body.top() - 4.0), pos2(board.right() - 4.0, deep)), 16.0 * u);
-    area(o, Rect::from_min_max(pos2(sheet.left() + (0.1 + 0.4 * seed.roll()) * sheet.width(), deep + 12.0 * u), pos2(board.right() - 4.0, board.bottom() - 4.0)), 16.0 * u);
+    area(
+        o,
+        Rect::from_min_max(pos2(sheet.left() - 6.0, plan.sheet.body.top() - 4.0), pos2(board.right() - 4.0, deep)),
+        16.0 * u,
+    );
+    area(
+        o,
+        Rect::from_min_max(
+            pos2(sheet.left() + (0.1 + 0.4 * seed.roll()) * sheet.width(), deep + 12.0 * u),
+            pos2(board.right() - 4.0, board.bottom() - 4.0),
+        ),
+        16.0 * u,
+    );
 
     // A bus from under the label to the lamp.
     let h = &plan.head;
     let lines = 3 + (3.0 * seed.roll()) as usize;
     let (y0, y1) = (h.tape.top() + 0.18 * h.tape.height(), h.tape.bottom() - 0.2 * h.tape.height());
     let turn = h.tape.left() + (0.25 + 0.6 * seed.roll()) * (h.lamp.left() - h.tape.left());
-    for p in bundle(&[pos2(h.tape.left() + 8.0, y1), pos2(turn, y1), pos2(turn, y0), pos2(h.lamp.center().x, y0)], lines, pitch, 0.4 * (y1 - y0)) {
+    for p in bundle(
+        &[pos2(h.tape.left() + 8.0, y1), pos2(turn, y1), pos2(turn, y0), pos2(h.lamp.center().x, y0)],
+        lines,
+        pitch,
+        0.4 * (y1 - y0),
+    ) {
         wire(o, p, thin, look.trace);
     }
 
@@ -147,12 +177,34 @@ fn copper(o: &mut Shapes, plan: &Plan, board: Rect, kit: usize, page: Page, look
         let back = sheet.left() + (0.15 + 0.5 * seed.roll()) * sheet.width();
         // The directory lies over the rest of it.
         if page != Page::List {
-            wire(o, vec![pos2(s.right() - 30.0, s.center().y), pos2(x - c, s.center().y), pos2(x, s.center().y + c), pos2(x, end - c), pos2(x - c, end), pos2(back, end)], side, look.street);
+            wire(
+                o,
+                vec![
+                    pos2(s.right() - 30.0, s.center().y),
+                    pos2(x - c, s.center().y),
+                    pos2(x, s.center().y + c),
+                    pos2(x, end - c),
+                    pos2(x - c, end),
+                    pos2(back, end),
+                ],
+                side,
+                look.street,
+            );
             via(o, pos2(back, end), 0.75 * side, look);
         }
         let main = Rect::from_min_max(pos2(board.left(), s.top()), pos2(x - c, s.bottom()));
         let tip = main.right() + 0.5 * s.height();
-        o.push(Shape::convex_polygon(vec![main.left_top(), pos2(main.right(), main.top()), pos2(tip, s.center().y), pos2(main.right(), main.bottom()), main.left_bottom()], look.street, Stroke::NONE));
+        o.push(Shape::convex_polygon(
+            vec![
+                main.left_top(),
+                pos2(main.right(), main.top()),
+                pos2(tip, s.center().y),
+                pos2(main.right(), main.bottom()),
+                main.left_bottom(),
+            ],
+            look.street,
+            Stroke::NONE,
+        ));
     }
     if let Some(l) = h.logo {
         logo(o, l, look);
@@ -185,7 +237,12 @@ impl Spare {
         let left = pos2(chip.right() + 11.0 * u, y);
         let can = |k: f32| pos2(r.right() - (9.0 + 23.0 * k) * u, y);
         let long = (can(1.0).x - 16.0 * u - left.x).min(72.0 * u);
-        Self { chip, resistor: pos2(0.5 * (left.x + can(1.0).x - 14.0 * u), y + 4.0 * u), long, cans: [can(0.0), can(1.0)] }
+        Self {
+            chip,
+            resistor: pos2(0.5 * (left.x + can(1.0).x - 14.0 * u), y + 4.0 * u),
+            long,
+            cans: [can(0.0), can(1.0)],
+        }
     }
 }
 
@@ -214,7 +271,12 @@ fn tracks(o: &mut Shapes, plan: &Plan, look: &Look, seed: &mut Seed, thin: f32, 
         for k in (0..2).filter(|_| sheet.right() - last.at.x > 1.1 * last.r + 44.0) {
             let x = sheet.right() - (8.0 + 9.0 * k as f32 + 22.0 * seed.roll());
             let y = low - pitch * k as f32 * 3.0;
-            wire(o, vec![pos2(last.at.x + 0.6 * last.r, y), pos2(x - 6.0, y), pos2(x, y - 6.0), pos2(x, y - 24.0)], thin, look.trace);
+            wire(
+                o,
+                vec![pos2(last.at.x + 0.6 * last.r, y), pos2(x - 6.0, y), pos2(x, y - 6.0), pos2(x, y - 24.0)],
+                thin,
+                look.trace,
+            );
             via(o, pos2(x, y - 24.0), 2.4, look);
         }
     }
@@ -245,5 +307,13 @@ fn keep(shapes: Shapes, px: f32) -> Arc<Mesh> {
 pub fn offcut(o: &mut Shapes, r: Rect, look: &Look) {
     shadow(o, r, 3.0, 3.0, 110);
     plate(o, r, 3.0, look.lacquer);
-    o.push(egui::epaint::RectShape::stroke(r.shrink(3.0), round(2.0), Stroke::new(1.0_f32, look.trace), StrokeKind::Inside).into());
+    o.push(
+        egui::epaint::RectShape::stroke(
+            r.shrink(3.0),
+            round(2.0),
+            Stroke::new(1.0_f32, look.trace),
+            StrokeKind::Inside,
+        )
+        .into(),
+    );
 }

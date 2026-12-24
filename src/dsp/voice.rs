@@ -56,7 +56,8 @@ struct Group {
 }
 
 impl Group {
-    const EMPTY: Self = Self { re: [0.0; LANES], im: [0.0; LANES], c: [0.0; LANES], s: [0.0; LANES], w: [0.0; LANES], r: [0.0; LANES] };
+    const EMPTY: Self =
+        Self { re: [0.0; LANES], im: [0.0; LANES], c: [0.0; LANES], s: [0.0; LANES], w: [0.0; LANES], r: [0.0; LANES] };
 
     /// Aim at `bend` times the resting pitch.
     #[inline]
@@ -128,9 +129,39 @@ pub struct Voice {
 impl Default for Voice {
     fn default() -> Self {
         Self {
-            body: None, pad: 0, n: 0, left: 0, dt: 0.0, pace: 1.0, groups: [Group::EMPTY; GROUPS], alive: 0, bending: false, ring: 0.0, dring: 0.0, held: 0.0, lift: 0.0,
-            air: Air::STILL, gain: SILENT, dgain: SILENT, air_to: [0.0; BANDS], air_by: [1.0; BANDS], plate_to: [0.0; BANDS], plate_by: [1.0; BANDS], node: usize::MAX, trim: [0.0; BANDS], has_air: false, metal: false, noise_until: [0.0; bands::GROUPS], plate_until: [0.0; bands::GROUPS], heard: [false; bands::GROUPS], plate: SILENT, dplate: SILENT,
-            shift: 0.0, share: (0.0, 1.0), fade: 1.0, faded: 1.0,
+            body: None,
+            pad: 0,
+            n: 0,
+            left: 0,
+            dt: 0.0,
+            pace: 1.0,
+            groups: [Group::EMPTY; GROUPS],
+            alive: 0,
+            bending: false,
+            ring: 0.0,
+            dring: 0.0,
+            held: 0.0,
+            lift: 0.0,
+            air: Air::STILL,
+            gain: SILENT,
+            dgain: SILENT,
+            air_to: [0.0; BANDS],
+            air_by: [1.0; BANDS],
+            plate_to: [0.0; BANDS],
+            plate_by: [1.0; BANDS],
+            node: usize::MAX,
+            trim: [0.0; BANDS],
+            has_air: false,
+            metal: false,
+            noise_until: [0.0; bands::GROUPS],
+            plate_until: [0.0; bands::GROUPS],
+            heard: [false; bands::GROUPS],
+            plate: SILENT,
+            dplate: SILENT,
+            shift: 0.0,
+            share: (0.0, 1.0),
+            fade: 1.0,
+            faded: 1.0,
         }
     }
 }
@@ -207,7 +238,8 @@ impl Voice {
         // The rustle.
         self.has_air = !b.times.is_empty() && h.blend > -0.999 && h.gain > 0.0;
         if self.has_air {
-            let level = 20.0 * h.gain.max(1e-9).log10() + if h.blend >= 0.0 { 9.0 * h.blend } else { 20.0 * (1.0 + h.blend).log10() };
+            let level = 20.0 * h.gain.max(1e-9).log10()
+                + if h.blend >= 0.0 { 9.0 * h.blend } else { 20.0 * (1.0 + h.blend).log10() };
             for (k, t) in self.trim.iter_mut().enumerate() {
                 *t = b.loud + level + tilt(bands::centre(k));
             }
@@ -222,7 +254,8 @@ impl Voice {
             self.shift = if h.rate == 1.0 { 0.0 } else { position(1000.0 * h.rate) - position(1000.0) };
             let (dry, wet) = (20.0 * self.share.1.max(1e-9).log10(), 20.0 * self.share.0.max(1e-9).log10());
             self.noise_until = self.fades(b, |k| k, dry);
-            self.plate_until = self.fades(b, |k| ((k as f32 - self.shift).round().clamp(0.0, (BANDS - 1) as f32)) as usize, wet);
+            self.plate_until =
+                self.fades(b, |k| ((k as f32 - self.shift).round().clamp(0.0, (BANDS - 1) as f32)) as usize, wet);
             self.node = usize::MAX;
             self.follow(0.0);
             for k in 0..BANDS {
@@ -239,7 +272,12 @@ impl Voice {
     /// `more` dB on top, falls below `HUSH_DB` for good.
     fn fades(&self, b: &Body, from: impl Fn(usize) -> usize, more: f32) -> [f32; bands::GROUPS] {
         std::array::from_fn(|g| {
-            let level = |row: &[u8; BANDS]| (g * LANES..(g + 1) * LANES).map(&from).map(|k| self.trim[k] - 0.5 * f32::from(row[k]) + more).fold(-999.0, f32::max);
+            let level = |row: &[u8; BANDS]| {
+                (g * LANES..(g + 1) * LANES)
+                    .map(&from)
+                    .map(|k| self.trim[k] - 0.5 * f32::from(row[k]) + more)
+                    .fold(-999.0, f32::max)
+            };
             let Some(j) = b.air.iter().rposition(|row| level(row) > HUSH_DB) else { return 0.0 };
             let Some(next) = b.air.get(j + 1) else { return f32::INFINITY };
             // Somewhere between this node and the next.
@@ -380,7 +418,9 @@ impl Voice {
                 }
             }
         }
-        if self.alive == 0 && !(self.has_air && (self.heard != [false; bands::GROUPS] || self.listens() != [false; bands::GROUPS])) {
+        if self.alive == 0
+            && !(self.has_air && (self.heard != [false; bands::GROUPS] || self.listens() != [false; bands::GROUPS]))
+        {
             self.body = None;
             return false;
         }

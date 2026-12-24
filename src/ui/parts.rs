@@ -36,7 +36,9 @@ pub fn shadow(out: &mut Shapes, r: Rect, radius: f32, high: f32, dark: u8) {
 
 /// Light around a point.
 pub fn glow(out: &mut Shapes, at: Pos2, r: f32, colour: Color32) {
-    out.push(RectShape::filled(Rect::from_center_size(at, Vec2::splat(r)), round(0.5 * r), colour).with_blur_width(r).into());
+    out.push(
+        RectShape::filled(Rect::from_center_size(at, Vec2::splat(r)), round(0.5 * r), colour).with_blur_width(r).into(),
+    );
 }
 
 /// Light from above on a hollow face: from one tint at the top to another at
@@ -88,7 +90,12 @@ pub fn led(out: &mut Shapes, at: Pos2, r: f32, lamp: Color32, on: f32) {
     }
     disc(out, at, 1.35 * r, Color32::from_black_alpha(120));
     disc(out, at, r, mix(mix(lamp, Color32::BLACK, 0.72), lamp, on.sqrt()));
-    disc(out, at - Vec2::splat(0.28 * r), (0.30 + 0.32 * on) * r, Color32::from_white_alpha((70.0 + 170.0 * on * on) as u8));
+    disc(
+        out,
+        at - Vec2::splat(0.28 * r),
+        (0.30 + 0.32 * on) * r,
+        Color32::from_white_alpha((70.0 + 170.0 * on * on) as u8),
+    );
 }
 
 /// Where a pot points, as an angle clockwise from the right: a horseshoe,
@@ -98,7 +105,8 @@ pub fn angle(v: f32) -> f32 {
 }
 
 fn arc(out: &mut Shapes, at: Pos2, r: f32, width: f32, from: f32, to: f32, colour: Color32) {
-    let n = ((to - from).abs() * 9.0) as usize + 2;
+    // Finer where it is larger: the corners stay within a tenth of a point.
+    let n = ((to - from).abs() * 1.15 * r.sqrt()) as usize + 2;
     let points: Vec<Pos2> = (0..=n).map(|k| at + r * Vec2::angled(from + (to - from) * k as f32 / n as f32)).collect();
     line(out, &points, width, colour);
 }
@@ -115,22 +123,22 @@ pub fn pot(out: &mut Shapes, at: Pos2, r: f32, neutral: f32, look: &Look) {
         let lug = Rect::from_center_size(at + vec2(0.30 * k * r, 1.0 * r), vec2(0.14 * r, 0.30 * r));
         plate(out, lug, 0.05 * r, look.gold);
     }
-    // Tin shines in fans, wherever one looks from.
+    // Tin shines in fans, wherever one looks from; its edge is darker.
+    disc(out, at, r, mix(look.dull, Color32::BLACK, 0.25));
     let mut m = Mesh::default();
     m.colored_vertex(at, look.dull);
-    for k in 0..=48 {
-        let a = k as f32 / 48.0 * TAU;
+    for k in 0..=64 {
+        let a = k as f32 / 64.0 * TAU;
         let shine = 0.5 + 0.5 * (2.0 * a + 0.9).cos() * (0.75 + 0.25 * (3.0 * a).sin());
-        m.colored_vertex(at + (r - 0.4) * Vec2::angled(a), mix(look.dull, look.tin, shine));
+        m.colored_vertex(at + (r - 1.0) * Vec2::angled(a), mix(look.dull, look.tin, shine));
     }
-    for k in 1..=48 {
+    for k in 1..=64 {
         m.add_triangle(0, k, k + 1);
     }
     out.push(Shape::mesh(m));
-    out.push(Shape::circle_stroke(at, r - 0.5, Stroke::new(1.0_f32, mix(look.dull, Color32::BLACK, 0.25))));
     disc(out, at, 0.87 * r, look.base);
     arc(out, at, TRACK.0 * r, TRACK.1 * r, angle(0.0), angle(1.0), look.carbon);
-    out.push(Shape::circle_stroke(at, 0.45 * r, Stroke::new(0.05 * r, mix(look.gold, look.base, 0.35))));
+    arc(out, at, 0.45 * r, 0.05 * r, 0.0, TAU + 0.1, mix(look.gold, look.base, 0.35));
     for k in 0..=10 {
         let v = k as f32 / 10.0;
         let long = if (v - neutral).abs() < 0.01 { 0.17 } else { 0.07 };
@@ -154,7 +162,15 @@ pub struct Turned {
 pub fn wiper(out: &mut Shapes, at: Pos2, r: f32, Turned { v, neutral, lit, grip }: Turned, look: &Look) {
     if (v - neutral).abs() > 0.003 {
         if look.light < 0.99 {
-            arc(out, at, TRACK.0 * r, 1.9 * TRACK.1 * r, angle(neutral), angle(v), lit.gamma_multiply(0.18 * (1.0 - look.light)));
+            arc(
+                out,
+                at,
+                TRACK.0 * r,
+                1.9 * TRACK.1 * r,
+                angle(neutral),
+                angle(v),
+                lit.gamma_multiply(0.18 * (1.0 - look.light)),
+            );
         }
         arc(out, at, TRACK.0 * r, 0.8 * TRACK.1 * r, angle(neutral), angle(v), lit);
     }
@@ -165,8 +181,7 @@ pub fn wiper(out: &mut Shapes, at: Pos2, r: f32, Turned { v, neutral, lit, grip 
     disc(out, at + TRACK.0 * r * way, 0.085 * r, mix(look.dull, Color32::BLACK, 0.3));
     let shaft = (0.36 + 0.035 * grip) * r;
     shadow(out, Rect::from_center_size(at, Vec2::splat(2.0 * shaft)), shaft, 0.14 * r, 130);
-    disc(out, at, shaft, mix(look.cream, look.groove, 0.35));
-    disc(out, at - vec2(0.0, 0.02 * r), 0.93 * shaft, look.cream);
+    disc(out, at, shaft, look.cream);
     line(out, &[at - 0.62 * shaft * way, at + 0.80 * shaft * way], 0.09 * r, look.groove);
 }
 
@@ -178,7 +193,11 @@ pub fn slide(out: &mut Shapes, r: Rect, x: f32, look: &Look) {
     let slot = r.shrink2(vec2(0.13 * h, 0.17 * h));
     plate(out, slot, 1.5, look.hole);
     let w = 0.5 * slot.width();
-    let thumb = Rect::from_min_size(pos2(slot.left() + x.clamp(-0.03, 1.03) * (slot.width() - w), slot.top()), vec2(w, slot.height())).shrink(1.0);
+    let thumb = Rect::from_min_size(
+        pos2(slot.left() + x.clamp(-0.03, 1.03) * (slot.width() - w), slot.top()),
+        vec2(w, slot.height()),
+    )
+    .shrink(1.0);
     plate(out, thumb, 1.0, look.cream);
     for k in -1..=1 {
         let x = thumb.center().x + k as f32 * 0.2 * w;
@@ -192,7 +211,12 @@ pub fn tape(out: &mut Shapes, r: Rect, fill: Color32) {
     plate(out, r, 1.5, fill);
     let shine = Rect::from_min_max(r.min + vec2(0.0, 1.0), pos2(r.right(), r.top() + 0.42 * r.height()));
     sheen(out, shine, 0.0, Color32::from_white_alpha(38), Color32::from_white_alpha(6));
-    line(out, &[r.left_bottom() - vec2(0.0, 1.0), r.right_bottom() - vec2(0.0, 1.0)], 1.0, Color32::from_black_alpha(70));
+    line(
+        out,
+        &[r.left_bottom() - vec2(0.0, 1.0), r.right_bottom() - vec2(0.0, 1.0)],
+        1.0,
+        Color32::from_black_alpha(70),
+    );
 }
 
 /// A chip and its legs, for something written on it.
@@ -213,7 +237,8 @@ pub fn chip(out: &mut Shapes, r: Rect, fill: Color32, look: &Look) {
 
 /// A resistor whose bands spell `code`: black is 0, white is 9.
 pub fn resistor(out: &mut Shapes, at: Pos2, long: f32, code: &str, look: &Look) {
-    const BANDS: [u32; 10] = [0x1A1A1A, 0x6B3E1E, 0xC62A21, 0xEE7A1B, 0xF2CF2E, 0x2F9A4B, 0x2B62C4, 0x8D4BB8, 0x8D8D8D, 0xF6F6F2];
+    const BANDS: [u32; 10] =
+        [0x1A1A1A, 0x6B3E1E, 0xC62A21, 0xEE7A1B, 0xF2CF2E, 0x2F9A4B, 0x2B62C4, 0x8D4BB8, 0x8D8D8D, 0xF6F6F2];
     let h = 0.24 * long;
     line(out, &[at - vec2(0.5 * long, 0.0), at + vec2(0.5 * long, 0.0)], 1.6, look.tin);
     via(out, at - vec2(0.5 * long, 0.0), 2.6, look);
@@ -229,7 +254,12 @@ pub fn resistor(out: &mut Shapes, at: Pos2, long: f32, code: &str, look: &Look) 
     });
     for (k, c) in bands.chain([gold]).enumerate() {
         let x = body.left() + (0.22 + 0.165 * k as f32 + if k == 3 { 0.07 } else { 0.0 }) * body.width();
-        plate(out, Rect::from_center_size(pos2(x, at.y), vec2(0.085 * body.width(), h)), 0.0, mix(c, Color32::BLACK, 0.4 * (1.0 - look.light)));
+        plate(
+            out,
+            Rect::from_center_size(pos2(x, at.y), vec2(0.085 * body.width(), h)),
+            0.0,
+            mix(c, Color32::BLACK, 0.4 * (1.0 - look.light)),
+        );
     }
     sheen(out, body.shrink2(vec2(0.2 * h, 0.0)), 0.3 * h, Color32::from_white_alpha(56), Color32::from_black_alpha(40));
 }
@@ -306,8 +336,28 @@ pub fn logo(out: &mut Shapes, r: Rect, look: &Look) {
         (W, &[&[(0.0, 0.0), (0.42, 0.0), (0.70, 0.28), (0.70, 0.72), (0.42, 1.0), (0.0, 1.0), (0.0, 0.0), (0.2, 0.0)]]),
         (0.30, &[&[(0.0, 0.5), (0.30, 0.5)]]),
         (W, &[&[(0.0, 0.0), (0.70, 0.0)], &[(0.35, 0.0), (0.35, 1.0)]]),
-        (W, &[&[(0.35, 0.0), (0.50, 0.0), (0.70, 0.20), (0.70, 0.80), (0.50, 1.0), (0.20, 1.0), (0.0, 0.80), (0.0, 0.20), (0.20, 0.0), (0.40, 0.0)]]),
-        (0.96, &[&[(0.0, 0.0), (0.0, 0.76), (0.24, 1.0), (0.48, 0.76), (0.72, 1.0), (0.96, 0.76), (0.96, 0.0)], &[(0.48, 0.80), (0.48, 0.40)]]),
+        (
+            W,
+            &[&[
+                (0.35, 0.0),
+                (0.50, 0.0),
+                (0.70, 0.20),
+                (0.70, 0.80),
+                (0.50, 1.0),
+                (0.20, 1.0),
+                (0.0, 0.80),
+                (0.0, 0.20),
+                (0.20, 0.0),
+                (0.40, 0.0),
+            ]],
+        ),
+        (
+            0.96,
+            &[
+                &[(0.0, 0.0), (0.0, 0.76), (0.24, 1.0), (0.48, 0.76), (0.72, 1.0), (0.96, 0.76), (0.96, 0.0)],
+                &[(0.48, 0.80), (0.48, 0.40)],
+            ],
+        ),
         (W, &[&[(0.0, 1.0), (0.0, 0.0)], &[(0.0, 0.15), (0.70, 0.85)], &[(0.70, 0.0), (0.70, 1.0)]]),
     ];
     const GAP: f32 = 0.30;

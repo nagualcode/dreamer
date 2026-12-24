@@ -1,4 +1,4 @@
-//! What wakes the panel.
+//! What wakes the panel, and what lets it sleep.
 //!
 //! A drum may be struck from the host while nothing on the panel moves. The
 //! audio thread must not wake a window, and a window that wants to look for
@@ -12,12 +12,14 @@ use crate::params::TownParams;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::{Builder, JoinHandle, park_timeout};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LOOK: Duration = Duration::from_millis(16);
-/// Looks without a frame until the thread knocks, and until it gives up.
-const KNOCK: u32 = 125;
-const GONE: u32 = 190;
+/// Without a frame for this long the thread knocks, and without an answer to
+/// that it gives up. By the clock, not by counting looks: on a busy machine
+/// they take longer, and after a night asleep nobody has had time to answer.
+const KNOCK: Duration = Duration::from_secs(2);
+const GONE: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Shared {
@@ -38,15 +40,19 @@ impl Watch {
         let (ctx, params, s) = (window.clone(), params.clone(), shared.clone());
         let look = move || {
             let struck = || params.stage.hits.iter().fold(0u32, |a, h| a.wrapping_add(h.load(Ordering::Relaxed)));
-            let (mut seen, mut frames, mut alone) = (struck(), 0, 0);
-            while alone < GONE && !s.over.load(Ordering::Relaxed) {
+            let (mut seen, mut frames, mut since, mut knocked) = (struck(), 0, Instant::now(), false);
+            while !(s.over.load(Ordering::Relaxed) || knocked && since.elapsed() > GONE) {
                 park_timeout(LOOK);
                 let painted = s.frames.load(Ordering::Relaxed);
-                alone = if painted == frames { alone + 1 } else { 0 };
-                frames = painted;
+                if painted != frames {
+                    (frames, since, knocked) = (painted, Instant::now(), false);
+                }
                 let now = struck();
-                if now != seen || alone == KNOCK {
+                if now != seen {
                     seen = now;
+                    ctx.request_repaint();
+                } else if !knocked && since.elapsed() > KNOCK {
+                    (since, knocked) = (Instant::now(), true);
                     ctx.request_repaint();
                 }
             }
@@ -73,10 +79,29 @@ impl Drop for Watch {
     }
 }
 
+/// Lets it sleep. truce-egui 7 begins every frame by telling egui which
+/// modifier keys are down, and egui wants another frame after any event: left
+/// alone, an open panel paints for ever. Here such news goes no further when
+/// it is all there is and nothing has changed.
+pub struct NoNews;
+
+impl egui::Plugin for NoNews {
+    fn debug_name(&self) -> &'static str {
+        "no news"
+    }
+
+    fn input_hook(&mut self, window: &egui::Context, input: &mut egui::RawInput) {
+        if let [egui::Event::ModifiersChanged(keys)] = input.events[..]
+            && keys == window.input(|i| i.modifiers)
+        {
+            input.events.clear();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     /// Whether `window` asks for a frame within `ms`.
     fn asks(window: &egui::Context, ms: u64) -> bool {
@@ -93,7 +118,7 @@ mod tests {
     /// Paint until the window has no more wishes.
     fn paint(window: &egui::Context, watch: &Watch) {
         for _ in 0..4 {
-            let _ = window.run_ui(egui::RawInput::default(), |_| assert!(watch.frame(window)));
+            window.run_ui(egui::RawInput::default(), |_| assert!(watch.frame(window))).drop_without_applying_deltas();
         }
     }
 
