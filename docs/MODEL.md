@@ -142,7 +142,7 @@ compiles for x86-64-v3. CI prints the same table for Apple Silicon and Windows w
 | Closed and open hats on every 1/16 at 120 BPM, kick and snare on the beat | 0.16 to 0.21 % | 0.11 to 0.14 % |
 | Another pad on every 1/16, a kick on every beat | 0.35 to 0.41 % | 0.24 to 0.27 % |
 | Sixteen drums struck at once, mean of the next 1.2 s | 0.84 to 0.94 % | 0.55 to 0.61 % |
-| The same, worst 64 samples | 5.0 to 6.2 % | 4.1 to 5.0 % |
+| The same, worst 64 samples | 5.0 to 6.3 % | 4.1 to 5.0 % |
 
 An instance keeps 79 KB; the drums are in the program, once for all instances.
 

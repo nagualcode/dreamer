@@ -596,12 +596,22 @@ fn cost() {
                 *t = t.min(now.elapsed().as_secs_f64());
             }
         }
+        // The strokes by themselves: sixteen of them, and one sample.
+        let stroke = (0..99).map(|_| {
+            let mut e = Engine::new(FS);
+            (0..PADS).for_each(|pad| e.hit(0, pad, p.strike(pad, 127)));
+            let now = Instant::now();
+            e.process(&mix, |_| None, &mut [0.0], &mut [0.0]);
+            black_box(&e);
+            now.elapsed().as_secs_f64()
+        });
         let share = 100.0 * FS / 64.0;
         println!(
-            "{:18} all sixteen at once: mean {:.2} %, worst block {:.2} %",
+            "{:18} all sixteen at once: mean {:.2} %, worst block {:.2} %, a stroke {:.1} us",
             KITS[k].name,
             best.iter().sum::<f64>() / best.len() as f64 * share,
-            best.iter().fold(0.0f64, |a, b| a.max(*b)) * share
+            best.iter().fold(0.0f64, |a, b| a.max(*b)) * share,
+            stroke.fold(f64::MAX, f64::min) / PADS as f64 * 1e6
         );
     }
     println!("an instance keeps {} bytes", Engine::new(FS).memory());

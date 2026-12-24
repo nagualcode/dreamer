@@ -237,7 +237,7 @@ To make one:
 3. `git tag v0.2.0 && git push origin v0.2.0`. A tag that does not repeat the version in `Cargo.toml` is refused.
 4. Look at the release: published, latest, three files. Never move a tag; a mistake gets the next patch number.
 
-The x86 builds are made for any processor (`--target-cpu baseline`); `cargo truce build` by itself aims at AVX2 and is a third faster. The Mac bundles are signed ad hoc, not notarised, which is why there is an `install.sh`. No secret is needed anywhere.
+The x86 builds are made for any processor (`--target-cpu baseline`); `cargo truce build` by itself aims at AVX2 and needs a third less of the processor. The Mac bundles are signed ad hoc, not notarised, which is why there is an `install.sh`. No secret is needed anywhere.
 
 ## How do I…
 
