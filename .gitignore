@@ -1,3 +1,4 @@
+dist/
 target/
 renders/
 # Recordings and renders used to measure the models never enter the repository.

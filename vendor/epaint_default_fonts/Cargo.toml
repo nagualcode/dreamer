@@ -2,6 +2,6 @@
 name = "epaint_default_fonts"
 version = "0.34.3"
 edition = "2024"
-description = "Dreamer's two small typefaces, in the place of egui's 1.4 MB of defaults"
+description = "D-Town's two small typefaces, in the place of egui's 1.4 MB of defaults"
 license = "OFL-1.1"
 publish = false

@@ -1,22 +1,22 @@
 [package]
-name = "dreamer"
+name = "d-town"
 version = "0.1.0"
 edition = "2024"
-description = "Dreamer: a drum computer that computes every hit from the physics of the drum, with no samples inside"
+description = "D-Town: a drum computer that works out every hit from the physics of the drum, with no samples inside"
 authors = ["Jardim Sonoro", "nagualcode"]
 license = "MIT"
-repository = "https://github.com/nagualcode/dreamer"
+repository = "https://github.com/nagualcode/d-town"
 
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [[bin]]
-name = "dreamer-standalone"
+name = "d-town-standalone"
 path = "src/main.rs"
 required-features = ["standalone"]
 
 [[bin]]
-name = "dreamer-render"
+name = "d-town-render"
 path = "src/bin/render.rs"
 
 [features]

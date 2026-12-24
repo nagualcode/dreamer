@@ -1,22 +1,39 @@
 #!/bin/bash
-# Dreamer · macOS installer. Jardim Sonoro, 2026.
-# Run it beside the bundles, or in the source tree after `cargo truce build`.
-set -e
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ -d "$DIR/target/bundles" ] && DIR="$DIR/target/bundles"
-AU="$HOME/Library/Audio/Plug-Ins/Components"
-VST3="$HOME/Library/Audio/Plug-Ins/VST3"
-CLAP="$HOME/Library/Audio/Plug-Ins/CLAP"
-mkdir -p "$AU" "$VST3" "$CLAP"
-echo "Dreamer: closing its eyes…"
-for b in Dreamer.component:"$AU" Dreamer.vst3:"$VST3" Dreamer.clap:"$CLAP"; do
-  name="${b%%:*}"; dest="${b#*:}"
-  if [ -e "$DIR/$name" ]; then
-    rm -rf "${dest:?}/$name"
-    cp -R "$DIR/$name" "$dest/"
-    xattr -cr "$dest/$name" 2>/dev/null || true
-    echo "  -> $dest/$name"
-  fi
-done
-killall -9 AudioComponentRegistrar 2>/dev/null || true
-echo "Done. Restart your DAW; it dreams from the first hit."
+# D-Town · installer for macOS and Linux. Jardim Sonoro, 2026.
+# Run it beside the plug-ins, or in the source tree after `cargo truce build`.
+set -eu
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -d "$here/target/bundles" ] && here="$here/target/bundles"
+home="${HOME:?there is no home folder to install into}"
+
+# put NAME FOLDER: the plug-in replaces whatever had its name there.
+put() {
+  [ -e "$here/$1" ] || return 0
+  mkdir -p "$2"
+  rm -rf "${2:?}/${1:?}"
+  cp -R "$here/$1" "$2/"
+  if [ "$(uname)" = Darwin ]; then xattr -cr "$2/$1" 2>/dev/null || true; fi
+  echo "  -> $2/$1"
+}
+
+echo "D-Town: lifting the lid…"
+if [ "$(uname)" = Darwin ]; then
+  plugins="$home/Library/Audio/Plug-Ins"
+  put D-Town.component "$plugins/Components"
+  put D-Town.vst3 "$plugins/VST3"
+  put D-Town.clap "$plugins/CLAP"
+  presets="$home/Library/Audio/Presets"
+else
+  put D-Town.vst3 "$home/.vst3"
+  put D-Town.clap "$home/.clap"
+  put D-Town.presets "$home/.clap"
+  presets="$home/.vst3/presets"
+fi
+# VST3 hosts look for presets in a folder of their own.
+if [ -d "$here/VST3 Presets" ]; then
+  mkdir -p "$presets/Jardim Sonoro/D-Town"
+  cp -R "$here/VST3 Presets/." "$presets/Jardim Sonoro/D-Town/"
+  echo "  -> $presets/Jardim Sonoro/D-Town"
+fi
+if [ "$(uname)" = Darwin ]; then killall -9 AudioComponentRegistrar 2>/dev/null || true; fi
+echo "Done. Restart your DAW; the night bus leaves from Gratiot Avenue."

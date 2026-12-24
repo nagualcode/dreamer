@@ -15,9 +15,9 @@ They work on a folder of reference sounds that is **not** in this repository, an
 ```sh
 python3 tools/calibrate/fit.py  reference models          # a drum for every sound (10 s to a minute each)
 python3 tools/calibrate/cast.py reference models          # writes src/bodies.rs
-cargo build --release --bin dreamer-render
+cargo build --release --bin d-town-render
 python3 tools/calibrate/cast.py reference models search   # turns related drums' knobs for the pads left
-cargo build --release --bin dreamer-render
+cargo build --release --bin d-town-render
 python3 tools/calibrate/cast.py reference models check    # plays all 448 pads with the instrument, scores them
 ```
 

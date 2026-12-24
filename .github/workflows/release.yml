@@ -1,0 +1,248 @@
+name: release
+
+# Every push is tested, built, validated and packed on the three systems, and
+# the packages are kept with the run. A tag `v*` also publishes them.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a branch makes the older run pointless; a release runs to its end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  NAME: D-Town
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # The version of the truce crates in Cargo.lock.
+  TRUCE_VERSION: "6.3.0"
+  PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.4
+  CLAP_VALIDATOR: https://github.com/free-audio/clap-validator/releases/download/0.3.2/clap-validator-0.3.2
+
+jobs:
+  version:
+    # A pull request from this repository has had its run already, as a push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        name: The version in Cargo.toml, which a tag must repeat
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, Cargo.toml says $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple Silicon)
+            os: macos-15
+            slug: macOS-arm64
+            formats: --clap --vst3 --au2
+            standalone: d-town-standalone
+            pluginval: pluginval_macOS.zip
+            clap_validator: macos-universal.tar.gz
+          - name: Windows (x86_64)
+            os: windows-2022
+            slug: Windows-x86_64
+            formats: --clap --vst3
+            standalone: d-town-standalone.exe
+            pluginval: pluginval_Windows.zip
+            clap_validator: windows.zip
+          - name: Linux (x86_64)
+            os: ubuntu-22.04
+            slug: Linux-x86_64
+            formats: --clap --vst3
+            standalone: d-town-standalone
+            pluginval: pluginval_Linux.zip
+            clap_validator: ubuntu-18.04.tar.gz
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACK: D-Town-${{ matrix.slug }}-v${{ needs.version.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libjack-jackd2-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libgl1-mesa-dev libglu1-mesa-dev \
+            libfontconfig1-dev libfreetype6-dev libwayland-dev \
+            xvfb mesa-vulkan-drivers
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.slug }}
+
+      - name: Build tool
+        run: cargo install cargo-truce --version "$TRUCE_VERSION" --locked
+
+      - name: Tests
+        run: cargo test --release --lib --no-default-features --features rt-paranoid --locked
+
+      - name: What it costs (printed, not judged)
+        run: cargo test --release --lib --no-default-features --features rt-paranoid --locked cost -- --ignored --nocapture
+
+      # Baseline x86-64: it must run on any processor, and it is fast enough.
+      - name: Plug-ins
+        run: cargo truce build ${{ matrix.formats }} --target-cpu baseline --verbose
+
+      # CLAP and AU carry their presets with them; VST3 hosts look elsewhere.
+      - name: Presets for VST3 hosts
+        run: |
+          set -euo pipefail
+          cargo truce preset export "$PWD/target/presets.zip"
+          mkdir -p target/presets-out && cd target/presets-out
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -y ../presets.zip > /dev/null; else unzip -oq ../presets.zip; fi
+          test "$(find vstpreset -name '*.vstpreset' | wc -l)" -eq "$(find ../../presets -name '*.preset' | wc -l)"
+
+      - name: Fetch the validators
+        run: |
+          set -euo pipefail
+          mkdir -p target/validators && cd target/validators
+          curl -fsSL -o "${{ matrix.pluginval }}" "$PLUGINVAL/${{ matrix.pluginval }}"
+          curl -fsSL -o "${{ matrix.clap_validator }}" "$CLAP_VALIDATOR-${{ matrix.clap_validator }}"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z x -y "${{ matrix.pluginval }}" > /dev/null
+            7z x -y "${{ matrix.clap_validator }}" > /dev/null
+          else
+            unzip -oq "${{ matrix.pluginval }}"
+            tar xzf "${{ matrix.clap_validator }}"
+          fi
+
+      - name: Validate the CLAP
+        run: |
+          set -euo pipefail
+          validator="$(find target/validators -type f \( -name clap-validator -o -name clap-validator.exe \) | head -1)"
+          "$validator" validate "target/bundles/$NAME.clap"
+
+      # Strictness 10 with the window open: what a careless host does to it.
+      - name: Validate the VST3
+        run: |
+          set -euo pipefail
+          plugin="$PWD/target/bundles/$NAME.vst3"
+          cd target/validators
+          check=(--strictness-level 10 --validate-in-process --timeout-ms 300000 --validate)
+          case "$RUNNER_OS" in
+            Linux)   xvfb-run -a -s "-screen 0 1400x1000x24" ./pluginval "${check[@]}" "$plugin" ;;
+            macOS)   ./pluginval.app/Contents/MacOS/pluginval "${check[@]}" "$plugin" ;;
+            Windows) ./pluginval.exe "${check[@]}" "$(cygpath -w "$plugin")" ;;
+          esac
+
+      - name: Validate the Audio Unit
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict "target/bundles/$NAME.component"
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "target/bundles/$NAME.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -strict -v aumu DTwn JdSn
+
+      - name: Standalone
+        run: cargo build --release --locked --no-default-features --features standalone --bin d-town-standalone
+
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir -p "dist/$PACK/docs"
+          for part in vst3 clap component presets; do
+            if [ -e "target/bundles/$NAME.$part" ]; then cp -R "target/bundles/$NAME.$part" "dist/$PACK/"; fi
+          done
+          test -e "dist/$PACK/$NAME.vst3" && test -e "dist/$PACK/$NAME.clap"
+          cp -R target/presets-out/vstpreset "dist/$PACK/VST3 Presets"
+          cp "target/release/${{ matrix.standalone }}" docs/MANUAL.md LICENSE "dist/$PACK/"
+          cp docs/*.png "dist/$PACK/docs/"
+          cp vendor/epaint_default_fonts/fonts/OFL.txt "dist/$PACK/docs/FONT-LICENSE.txt"
+          if [ "$RUNNER_OS" != Windows ]; then install -m 755 install.sh uninstall.sh "dist/$PACK/"; fi
+          # ditto keeps the bundles as they are: links, attributes, signatures.
+          cd dist
+          case "$RUNNER_OS" in
+            macOS)   ditto -c -k --sequesterRsrc --keepParent "$PACK" "$PACK.zip" ;;
+            Linux)   tar -czf "$PACK.tar.gz" "$PACK" ;;
+            Windows) 7z a -tzip "$PACK.zip" "$PACK" > /dev/null ;;
+          esac
+          find "$PACK" -maxdepth 2 | sort
+
+      # What a user gets, unpacked again: does it install, and leave cleanly?
+      - name: Try the installer
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          mkdir -p try/home && cd try
+          if [ "$RUNNER_OS" = macOS ]; then ditto -x -k ../dist/*.zip .; else tar xzf ../dist/*.tar.gz; fi
+          export HOME="$PWD/home"
+          "./$PACK/install.sh"
+          find home \( -name "$NAME.*" -o -name "Night Drive.*" \) | sort
+          test "$(find home -name 'Night Drive.*' | wc -l)" -ge 2
+          "./$PACK/uninstall.sh"
+          test -z "$(find home -name "$NAME*")"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PACK }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Three packages, and what to say about them
+        run: |
+          set -euo pipefail
+          sed "s|@REPO@|$GITHUB_REPOSITORY|g; s|@TAG@|$GITHUB_REF_NAME|g" docs/RELEASE.md > notes.md
+          cd artifacts
+          test "$(find . -type f | wc -l)" -eq 3
+          { echo; echo '```text'; sha256sum *; echo '```'; } >> ../notes.md
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ env.NAME }} ${{ github.ref_name }}
+          body_path: notes.md
+          draft: false
+          files: artifacts/*

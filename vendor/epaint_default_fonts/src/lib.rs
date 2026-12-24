@@ -1,6 +1,6 @@
 //! The typefaces of the panel, in the place of egui's own (1.4 MB, most of it
-//! emoji that nothing here draws). Two cuts of Google Sans Flex, fully rounded:
-//! text is what egui calls proportional, display what it calls monospace.
+//! emoji that nothing here draws). Two weights cut from National Park: text is
+//! what egui calls proportional, display what it calls monospace.
 //! See `tools/fonts.py` for how they are cut and `fonts/OFL.txt` for the licence.
 
 const TEXT: &[u8] = include_bytes!("../fonts/text.ttf");

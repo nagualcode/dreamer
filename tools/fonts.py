@@ -1,10 +1,11 @@
-"""Cuts the panel's two typefaces out of Google Sans Flex (SIL Open Font License 1.1).
+"""Cuts the panel's two typefaces out of National Park (SIL Open Font License 1.1).
 
-    python3 tools/fonts.py google-sans-flex-latin-full-normal.woff2
+    python3 tools/fonts.py national-park-latin-wght-normal.woff2
 
-The source is in the npm package `@fontsource-variable/google-sans-flex`. Only the letters the panel
-needs stay, at two weights, fully rounded, and with the kerning as the plain `kern` table that egui
-reads. Needs fonttools, brotli and uharfbuzz.
+The source is in the npm package `@fontsource-variable/national-park`: letters as a router cuts them
+into wood, which is also how they look printed on a circuit board. Only the ones the panel needs
+stay, at two weights, with the kerning as the plain `kern` table that egui reads. Needs fonttools,
+brotli and uharfbuzz.
 """
 import sys
 import tempfile
@@ -58,12 +59,12 @@ def cut(source, name, family, **axes):
     table.version, table.coverage, table.apple, table.tupleIndex, table.kernTable = 0, 1, False, None, pairs
     font["kern"] = newTable("kern")
     font["kern"].version, font["kern"].kernTables = 0, [table]
-    called = {1: family, 3: f"{family} (cut from Google Sans Flex)", 4: family, 6: family.replace(" ", "")}
+    called = {1: family, 3: f"{family} (cut from National Park)", 4: family, 6: family.replace(" ", "")}
     for record in font["name"].names:
         record.string = called.get(record.nameID, record.toUnicode())
     font.save(OUT / name)
     print(f"{name}: {(OUT / name).stat().st_size} bytes, {len(pairs)} kerning pairs")
 
 
-cut(sys.argv[1], "text.ttf", "Dreamer Text", wght=560, wdth=100, opsz=14, slnt=0, ROND=100)
-cut(sys.argv[1], "display.ttf", "Dreamer Display", wght=760, wdth=110, opsz=60, slnt=0, ROND=100)
+cut(sys.argv[1], "text.ttf", "D-Town Text", wght=580)
+cut(sys.argv[1], "display.ttf", "D-Town Display", wght=800)

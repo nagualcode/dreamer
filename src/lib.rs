@@ -1,16 +1,19 @@
-//! Dreamer: a drum computer with no samples inside.
+//! D-Town: a drum computer with no samples inside.
 //!
 //! Every hit is computed as it rings: a struck body with its own modes, a
 //! skin that tightens and relaxes, a hand that stops it, and the rustle of
-//! wires, beads or bronze around it. See `docs/MODEL.md`.
+//! wires, beads or bronze around it. The README is the map of this code,
+//! `docs/MODEL.md` the physics.
 
 // Some of the numbers come close to famous ones.
 #[allow(clippy::approx_constant)]
 mod bodies;
 pub mod demo;
+mod denormals;
 pub mod dsp;
 pub mod kits;
 pub mod params;
+pub mod presets;
 pub mod swing;
 mod ui;
 
@@ -19,7 +22,7 @@ mod tests;
 
 use dsp::voice::Strike;
 use dsp::{Engine, PADS};
-use params::DreamerParams;
+use params::TownParams;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use truce::prelude::*;
@@ -27,8 +30,10 @@ use truce_core::bus::{BusLayout, ChannelConfig};
 
 /// The state of the audio thread.
 #[derive(Default)]
-pub struct Night {
+pub struct Machine {
     engine: Option<Box<Engine>>,
+    /// The kit of the last block.
+    kit: usize,
     held: swing::Queue,
     /// Samples since the start, for the notes held back by swing.
     now: u64,
@@ -68,36 +73,42 @@ fn drift(s: &mut Strike, amount: f32, alive: bool, dice: &mut Dice) {
     }
 }
 
-pub struct Dreamer;
+pub struct DTown;
 
-impl PluginLogic for Dreamer {
-    type Params = DreamerParams;
-    type DspState = Night;
+impl PluginLogic for DTown {
+    type Params = TownParams;
+    type DspState = Machine;
 
     fn bus_layouts() -> Vec<BusLayout> {
         vec![BusLayout::new().with_output("Main", ChannelConfig::Stereo)]
     }
 
-    fn reset(state: &mut Night, params: &DreamerParams, config: &AudioConfig) {
+    fn reset(state: &mut Machine, params: &TownParams, config: &AudioConfig) {
         match &mut state.engine {
             Some(e) if (e.sample_rate() - config.sample_rate).abs() < 0.5 => e.silence(),
             e => *e = Some(Box::new(Engine::new(config.sample_rate))),
         }
         state.held.clear();
         state.dice = Dice::default();
+        state.kit = params.kit_index();
         params.stage.knock.store(0, Ordering::Relaxed);
     }
 
-    fn tail(state: &Night) -> u32 {
+    fn tail(state: &Machine) -> u32 {
         // The longest kick, with its decay and its tuning at the ends.
         state.engine.as_ref().map_or(0, |e| (e.sample_rate() * 12.0) as u32)
     }
 
-    fn process(state: &mut Night, params: &DreamerParams, buffer: &mut AudioBuffer, events: &EventList, context: &mut ProcessContext) -> ProcessStatus {
-        let Night { engine: Some(engine), held, now, dice } = state else { return ProcessStatus::Normal };
+    fn process(state: &mut Machine, params: &TownParams, buffer: &mut AudioBuffer, events: &EventList, context: &mut ProcessContext) -> ProcessStatus {
+        let Machine { engine: Some(engine), kit: before, held, now, dice } = state else { return ProcessStatus::Normal };
+        let _guard = denormals::NoDenormals::new();
         let n = buffer.num_samples();
         let fs = engine.sample_rate();
         let kit = params.kit_index();
+        if std::mem::replace(before, kit) != kit {
+            // A new kit, a clean room: nothing of the old one rings on.
+            engine.hush();
+        }
         let (white, amount) = (params.white.value(), params.drift.value());
         let (share, eighths) = (f64::from(params.swing.value()), params.eighths.value());
         let tp = context.transport;
@@ -153,14 +164,14 @@ impl PluginLogic for Dreamer {
         ProcessStatus::Normal
     }
 
-    fn editor(params: Arc<DreamerParams>) -> Box<dyn Editor> {
+    fn editor(params: Arc<TownParams>) -> Box<dyn Editor> {
         ui::editor(params)
     }
 }
 
 truce::plugin! {
-    logic: Dreamer,
-    params: DreamerParams,
+    logic: DTown,
+    params: TownParams,
 }
 
 truce::enable_rt_paranoid!();

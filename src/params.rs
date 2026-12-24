@@ -1,5 +1,5 @@
 //! Parameters. Every knob is an offset from the kit's own setting, so zero is
-//! always "as dreamt" and a kit change keeps the meaning of what was turned.
+//! always "as the kit has it" and a kit change keeps its meaning.
 
 use crate::dsp::PADS;
 use crate::dsp::voice::Strike;
@@ -7,7 +7,7 @@ use crate::kits::{KITS, cast};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use truce::prelude::*;
 
-pub use DreamerParamsParamId as P;
+pub use TownParamsParamId as P;
 
 /// Knobs of a pad, in the order of the parameters and of the panel.
 pub const KNOBS: usize = 6;
@@ -20,62 +20,62 @@ pub const AIR: usize = 5;
 
 #[derive(ParamEnum)]
 pub enum KitName {
-    #[name = "Velvet Hour"]
-    VelvetHour,
-    #[name = "Low Tide"]
-    LowTide,
-    #[name = "First Light"]
-    FirstLight,
-    #[name = "Paper Birds"]
-    PaperBirds,
-    #[name = "Tin Cathedral"]
-    TinCathedral,
-    #[name = "Glass Harbour"]
-    GlassHarbour,
-    #[name = "Pocket Moon"]
-    PocketMoon,
-    #[name = "Neon Koi"]
-    NeonKoi,
-    #[name = "Satin Static"]
-    SatinStatic,
-    #[name = "Half Asleep"]
-    HalfAsleep,
-    #[name = "Attic Comet"]
-    AtticComet,
-    #[name = "Marble Cloud"]
-    MarbleCloud,
-    #[name = "Concrete Moon"]
-    ConcreteMoon,
-    #[name = "Warm Rain"]
-    WarmRain,
-    #[name = "Neon Sheep"]
-    NeonSheep,
-    #[name = "Fever Dream"]
-    FeverDream,
-    #[name = "Deep Water"]
-    DeepWater,
-    #[name = "Slow Ferry"]
-    SlowFerry,
-    #[name = "Falling"]
-    Falling,
-    #[name = "Still Falling"]
-    StillFalling,
-    #[name = "Fog House"]
-    FogHouse,
-    #[name = "Last Train"]
-    LastTrain,
-    #[name = "Zero Gravity"]
-    ZeroGravity,
-    #[name = "Submarine"]
-    Submarine,
-    #[name = "Pillow Talk"]
-    PillowTalk,
-    #[name = "Glow Moth"]
-    GlowMoth,
-    #[name = "Silver Wasp"]
-    SilverWasp,
-    #[name = "Paper Lantern"]
-    PaperLantern,
+    #[name = "Gratiot Avenue"]
+    GratiotAvenue,
+    #[name = "1315 Broadway"]
+    Broadway1315,
+    #[name = "Belleville"]
+    Belleville,
+    #[name = "Channel 62"]
+    Channel62,
+    #[name = "Belle Isle"]
+    BelleIsle,
+    #[name = "Zug Island"]
+    ZugIsland,
+    #[name = "206 South Jefferson"]
+    SouthJefferson206,
+    #[name = "Loading Dock"]
+    LoadingDock,
+    #[name = "Freight Elevator"]
+    FreightElevator,
+    #[name = "Third Shift"]
+    ThirdShift,
+    #[name = "Kiowa Trail"]
+    KiowaTrail,
+    #[name = "Highway 7"]
+    Highway7,
+    #[name = "Flying Cloud Drive"]
+    FlyingCloudDrive,
+    #[name = "Nicollet Avenue"]
+    NicolletAvenue,
+    #[name = "Orange Mound"]
+    OrangeMound,
+    #[name = "McLemore Avenue"]
+    McLemoreAvenue,
+    #[name = "Beale Street"]
+    BealeStreet,
+    #[name = "Club No Name"]
+    ClubNoName,
+    #[name = "Half Way Tree"]
+    HalfWayTree,
+    #[name = "Waltham Park Road"]
+    WalthamParkRoad,
+    #[name = "Cargill Avenue"]
+    CargillAvenue,
+    #[name = "Orange Street"]
+    OrangeStreet,
+    #[name = "Rae Town"]
+    RaeTown,
+    #[name = "Hollis Avenue"]
+    HollisAvenue,
+    #[name = "Sedgwick Avenue"]
+    SedgwickAvenue,
+    #[name = "116th and Lenox"]
+    Lenox116th,
+    #[name = "Jerome Avenue"]
+    JeromeAvenue,
+    #[name = "149th Street"]
+    Street149th,
 }
 
 /// Shared with the editor, outside what the host saves.
@@ -99,7 +99,7 @@ impl Stage {
 }
 
 #[derive(Params)]
-pub struct DreamerParams {
+pub struct TownParams {
     #[param(name = "Kit", short_name = "KIT")]
     pub kit: EnumParam<KitName>,
     #[param(name = "Volume", short_name = "VOL", range = "linear(-48, 12)", default = 0, format = "fmt_level")]
@@ -310,11 +310,11 @@ pub struct DreamerParams {
     #[param(name = "Shaker Air", short_name = "SKA", group = "Shaker", range = "linear(-1, 1)", default = 0, format = "fmt_air")]
     pub shaker_air: FloatParam,
 
-    /// The pad on the panel, and day or night: saved with the project.
+    /// The pad on the panel, and whether its lamp is off: saved with the project.
     #[persist]
     pub pad: AtomicCell<u32>,
     #[persist]
-    pub day: AtomicCell<bool>,
+    pub dark: AtomicCell<bool>,
 
     #[skip]
     pub stage: std::sync::Arc<Stage>,
@@ -360,7 +360,7 @@ pub fn pan_law(x: f32) -> (f32, f32) {
 /// Strongest tilt of the tone knob, dB per octave.
 const TILT: f32 = 3.0;
 
-impl DreamerParams {
+impl TownParams {
     fn knobs(&self) -> [[&FloatParam; KNOBS]; PADS] {
         [
             [&self.kick_level, &self.kick_pan, &self.kick_tune, &self.kick_decay, &self.kick_tone, &self.kick_air],

@@ -2,6 +2,7 @@ use super::*;
 use crate::demo::{self, Hit};
 use crate::kits::{KITS, cast};
 use crate::params::{AIR, DECAY, IDS, KNOBS, LEVEL, P, PAN, TONE, TUNE};
+use crate::presets::PRESETS;
 use std::time::Duration;
 use truce_test::{InputSource, TransportSpec, assert_no_audio_alloc, assertions, driver};
 
@@ -19,13 +20,13 @@ fn db(ratio: f64) -> f64 {
     10.0 * ratio.max(1e-30).log10()
 }
 
-fn with_kit(k: usize) -> DreamerParams {
-    let p = DreamerParams::new();
+fn with_kit(k: usize) -> TownParams {
+    let p = TownParams::new();
     p.set_plain(P::Kit.into(), k as f64);
     p
 }
 
-fn one(p: &DreamerParams, pad: usize, seconds: f64, fs: f64) -> [Vec<f32>; 2] {
+fn one(p: &TownParams, pad: usize, seconds: f64, fs: f64) -> [Vec<f32>; 2] {
     demo::play(p, &[(0.0, pad, 127)], seconds, fs, 256)
 }
 
@@ -75,7 +76,7 @@ fn state_round_trips_and_survives_garbage() {
 
 #[test]
 fn the_parameter_calls_the_kits_by_their_names() {
-    let p = DreamerParams::new();
+    let p = TownParams::new();
     for (k, kit) in KITS.iter().enumerate() {
         assert_eq!(p.format_value(P::Kit.into(), k as f64).as_deref(), Some(kit.name));
         p.set_plain(P::Kit.into(), k as f64);
@@ -126,6 +127,16 @@ fn every_kit_is_as_loud_as_the_others() {
     }
 }
 
+/// How loud the presets are: `cargo test --release --lib loud -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints a table"]
+fn how_loud_the_presets_are() {
+    for q in &PRESETS {
+        let out = demo::play(&presets::loaded(0, Some(q)), &demo::beat(), 4.3, FS, 256);
+        println!("{:22} {:+.1} LU, peak {:.1} dB", q.name, loudness(&out) - LOUD, 2.0 * db(f64::from(peak(&out[0]).max(peak(&out[1])))));
+    }
+}
+
 /// What to write into `KITS`: `cargo test --release --lib trims -- --ignored --nocapture`.
 #[test]
 #[ignore = "prints a table"]
@@ -134,7 +145,7 @@ fn trims() {
         let out = demo::play(&with_kit(k), &demo::beat(), 4.3, FS, 256);
         let (loud, top) = (loudness(&out), peak(&out[0]).max(peak(&out[1])));
         let trim = f64::from(kit.trim) + LOUD - loud;
-        println!("{k:2} {:14} trim {trim:+.1}  ({loud:.1} LUFS, peak {:.1} dB, then {:.1})", kit.name, 2.0 * db(f64::from(top)), 2.0 * db(f64::from(top)) + trim - f64::from(kit.trim));
+        println!("{k:2} {:19} trim {trim:+.1}  ({loud:.1} LUFS, peak {:.1} dB, then {:.1})", kit.name, 2.0 * db(f64::from(top)), 2.0 * db(f64::from(top)) + trim - f64::from(kit.trim));
     }
 }
 
@@ -262,7 +273,7 @@ fn the_knobs_do_what_they_say() {
         let top = e.iter().fold(0.0, |a: f64, &b| a.max(b));
         e.iter().rposition(|&p| p > 0.01 * top).unwrap() as f64
     };
-    for (k, pad) in [(0, 1), (0, 8), (12, 0), (22, 10), (22, 5)] {
+    for (k, pad) in [(12, 1), (12, 8), (23, 0), (0, 10), (0, 5)] {
         let name = format!("{} / {}", KITS[k].name, KITS[k].pads[pad].0);
         let plain = &one(&with_kit(k), pad, 3.0, FS)[0];
         let up = turn(k, pad, TUNE, 12.0);
@@ -316,9 +327,11 @@ fn hits_repeat_or_differ_as_the_kit_wants() {
         let d: Vec<f32> = a.iter().zip(b).map(|(p, q)| p - q).collect();
         db(power(&d) / power(a))
     };
-    assert!(two(0.0, 0.0) < -80.0, "a chip repeats itself: {}", two(0.0, 0.0));
-    assert!(two(22.0, 0.0) > -30.0, "a circuit does not: {}", two(22.0, 0.0));
-    assert!(two(0.0, 1.0) > -20.0, "nor does drift: {}", two(0.0, 1.0));
+    let chip = KITS.iter().position(|k| !k.alive).unwrap() as f64;
+    let circuit = KITS.iter().position(|k| k.alive).unwrap() as f64;
+    assert!(two(chip, 0.0) < -80.0, "a chip repeats itself: {}", two(chip, 0.0));
+    assert!(two(circuit, 0.0) > -30.0, "a circuit does not: {}", two(circuit, 0.0));
+    assert!(two(chip, 1.0) > -20.0, "nor does drift: {}", two(chip, 1.0));
 }
 
 /// Swing through the whole plugin: the second 1/16 at 120 BPM (sample 6000)
@@ -349,6 +362,65 @@ fn swing_delays_the_second_sixteenth() {
         assert_eq!(run(2.0 / 3.0, block, 6000), swung);
     }
     assert_eq!(run(2.0 / 3.0, 256, 12_000), 12_000);
+}
+
+/// Presets are as loud as the kits they are made of, near enough, and every
+/// pad of theirs can be played as hard as it goes.
+#[test]
+fn every_preset_sounds_and_stays_bounded() {
+    for q in &PRESETS {
+        let p = presets::loaded(0, Some(q));
+        assert_eq!(p.kit_index(), q.kit(), "{}", q.name);
+        assert_eq!(presets::current(&p).map(|c| c.name), Some(q.name));
+        let out = demo::play(&p, &demo::beat(), 4.3, FS, 256);
+        let (loud, top) = (loudness(&out), peak(&out[0]).max(peak(&out[1])));
+        assert!((loud - LOUD).abs() < 1.2, "{}: {loud:.1} LUFS", q.name);
+        assert!(top < 1.0, "{}: peak {top}", q.name);
+        for pad in 0..PADS {
+            let [l, r] = one(&p, pad, 1.5, FS);
+            let top = peak(&l).max(peak(&r));
+            assert!((0.01..1.0).contains(&top) && l.iter().chain(&r).all(|v| v.is_finite()), "{}, pad {pad}: peak {top}", q.name);
+        }
+    }
+    // A kit as it comes is not a preset.
+    assert!((0..KITS.len()).all(|k| presets::current(&with_kit(k)).is_none()));
+}
+
+/// A kit changed in the middle of a crash: ten milliseconds later nothing of
+/// it is left, it went without a click, and the new kit plays.
+#[test]
+fn a_new_kit_leaves_no_ghosts() {
+    let r = driver!(Plugin)
+        .sample_rate(FS)
+        .channels(2)
+        .block_size(128)
+        .duration(Duration::from_millis(500))
+        .set_param(P::Kit, 3.0 / 27.0)
+        .script(|s| {
+            s.note_on(49, 1.0);
+            s.wait_samples(9_600);
+            s.set_param(P::Kit, 12.0 / 27.0);
+            s.wait_samples(9_600);
+            s.note_on(36, 1.0);
+        })
+        .run();
+    let x = &r.output[0];
+    let step = |x: &[f32]| x.windows(2).fold(0.0f32, |a, w| a.max((w[1] - w[0]).abs()));
+    assert!(peak(&x[9_000..9_600]) > 0.005, "the crash is gone by itself");
+    assert!(peak(&x[10_208..19_200]) == 0.0, "{}", peak(&x[10_208..19_200]));
+    assert!(step(&x[9_600..10_208]) <= 1.05 * step(&x[9_000..9_600]));
+    assert!(peak(&x[19_200..]) > 0.05);
+}
+
+#[test]
+fn small_numbers_are_flushed_only_while_the_drums_play() {
+    let tiny = || std::hint::black_box(1e-38f32) * std::hint::black_box(0.01);
+    assert!(tiny() > 0.0);
+    {
+        let _guard = denormals::NoDenormals::new();
+        assert!(tiny() == 0.0);
+    }
+    assert!(tiny() > 0.0, "the host gets its processor back as it was");
 }
 
 #[test]
@@ -421,7 +493,7 @@ fn the_rt_checker_catches_an_allocation() {
 #[test]
 fn it_runs_on_a_small_stack() {
     let play = || {
-        let p = with_kit(18);
+        let p = with_kit(8);
         let mut e = Box::new(Engine::new(FS));
         let (mut l, mut r) = ([0.0f32; 256], [0.0f32; 256]);
         for pad in 0..PADS {
@@ -475,12 +547,14 @@ fn cost() {
         v.extend(i.is_multiple_of(4).then_some((if i.is_multiple_of(8) { 0 } else { 1 }, 127)));
         v
     };
-    for k in [0, 12, 22] {
+    // The one with the most modes, a middling one and a circuit.
+    let three = [12, 23, 0];
+    for k in three {
         let (a, b) = (run(k, &turn), run(k, &beat));
-        println!("{:14} every pad in turn {a:5.0} x real time ({:.3} %), hats, kick and snare {b:5.0} x ({:.3} %)", KITS[k].name, 100.0 / a, 100.0 / b);
+        println!("{:18} every pad in turn {a:5.0} x real time ({:.3} %), hats, kick and snare {b:5.0} x ({:.3} %)", KITS[k].name, 100.0 / a, 100.0 / b);
     }
     // All sixteen at once: the mean over 1.2 s and the worst 64 samples, each the best of nine.
-    for k in [0, 12, 22] {
+    for k in three {
         let p = with_kit(k);
         let mix = p.mix();
         let mut best = vec![f64::MAX; (1.2 * FS / 64.0) as usize];
@@ -496,7 +570,7 @@ fn cost() {
             }
         }
         let share = 100.0 * FS / 64.0;
-        println!("{:14} all sixteen at once: mean {:.2} %, worst block {:.2} %", KITS[k].name, best.iter().sum::<f64>() / best.len() as f64 * share, best.iter().fold(0.0f64, |a, b| a.max(*b)) * share);
+        println!("{:18} all sixteen at once: mean {:.2} %, worst block {:.2} %", KITS[k].name, best.iter().sum::<f64>() / best.len() as f64 * share, best.iter().fold(0.0f64, |a, b| a.max(*b)) * share);
     }
     println!("an instance keeps {} bytes", Engine::new(FS).memory());
 }

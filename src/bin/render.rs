@@ -1,22 +1,24 @@
-//! Renders Dreamer to a WAV file, without a host.
+//! Renders D-Town to a WAV file, without a host.
 //!
-//! dreamer-render OUT.wav KIT WHAT [RATE]
+//! d-town-render OUT.wav KIT WHAT [RATE]
 //!
-//! KIT is a number (0..27) or a name in quotes. WHAT is `pads` (the sixteen,
-//! one by one), `beat` (two bars), or a pad number (1..16) with an optional
-//! velocity, as `2:90`.
+//! KIT is a number (0..27), or the name of a kit or a preset in quotes. WHAT is
+//! `pads` (the sixteen, one by one), `beat` (two bars), or a pad number (1..16)
+//! with an optional velocity, as `2:90`.
 //!
-//! `dreamer-render -` is for `tools/calibrate`: for every line `kit pad rate
+//! `d-town-render --presets DIR` writes the presets as files for the hosts.
+//!
+//! `d-town-render -` is for `tools/calibrate`: for every line `kit pad rate
 //! decay tone blend` it reads, it answers with that drum alone, as a count
 //! and raw 32-bit samples at 48 kHz.
 
-use dreamer::demo;
-use dreamer::dsp::voice::Strike;
-use dreamer::dsp::{Engine, PADS};
-use dreamer::kits::{KITS, cast};
-use dreamer::params::{DreamerParams, P};
+use d_town::demo;
+use d_town::dsp::voice::Strike;
+use d_town::dsp::{Engine, PADS};
+use d_town::kits::{KITS, cast};
+use d_town::presets::{self, PRESETS};
 use std::io::Write;
-use truce::prelude::*;
+use std::path::Path;
 
 fn wav(path: &str, l: &[f32], r: &[f32], rate: u32) -> std::io::Result<()> {
     let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
@@ -68,14 +70,27 @@ fn main() {
     if a == ["-"] {
         return answer().expect("lines of six numbers");
     }
+    if let [flag, dir] = &a[..]
+        && flag == "--presets"
+    {
+        for (folder, name, text) in presets::files() {
+            let folder = Path::new(dir).join(folder);
+            std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join(name), text)).expect("a folder to write to");
+        }
+        return;
+    }
     let [out, kit, what, rest @ ..] = &a[..] else {
-        eprintln!("usage: dreamer-render OUT.wav KIT pads|beat|PAD[:VELOCITY] [RATE]");
+        eprintln!("usage: d-town-render OUT.wav KIT|PRESET pads|beat|PAD[:VELOCITY] [RATE]\n       d-town-render --presets DIR");
         for (k, kit) in KITS.iter().enumerate() {
-            eprintln!("  {k:2}  {:14} {}", kit.name, kit.note);
+            eprintln!("  {k:2}  {:21} {}", kit.name, kit.note);
+        }
+        for p in &PRESETS {
+            eprintln!("      {:21} {}", p.name, p.note);
         }
         std::process::exit(2);
     };
-    let kit = kit.parse().ok().or_else(|| KITS.iter().position(|k| k.name.eq_ignore_ascii_case(kit))).filter(|&k: &usize| k < KITS.len()).expect("a kit");
+    let preset = PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(kit));
+    let kit = preset.map(presets::Preset::kit).or_else(|| kit.parse().ok()).or_else(|| KITS.iter().position(|k| k.name.eq_ignore_ascii_case(kit))).filter(|&k| k < KITS.len()).expect("a kit or a preset");
     let fs: f64 = rest.first().map_or(48_000.0, |r| r.parse().expect("a sample rate"));
 
     let hits = match what.as_str() {
@@ -87,8 +102,7 @@ fn main() {
             vec![(0.0, p - 1, v.parse().expect("a velocity"))]
         }
     };
-    let params = DreamerParams::new();
-    params.set_plain(P::Kit.into(), kit as f64);
+    let params = presets::loaded(kit, preset);
     let last = hits.last().map_or(0.0, |h| h.0);
     let [l, r] = demo::play(&params, &hits, last + 3.0, fs, 256);
     wav(out, &l, &r, fs as u32).expect("a file to write to");

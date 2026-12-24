@@ -92,6 +92,14 @@ impl Engine {
         self.plate.stop();
     }
 
+    /// A hand on every drum: whatever sounds is gone within ten milliseconds,
+    /// without a click.
+    pub fn hush(&mut self) {
+        for v in self.voices.iter_mut().filter(|v| !v.idle()) {
+            v.release(0.003, self.fs);
+        }
+    }
+
     /// Let the sounds of `pad` go within `seconds`.
     fn let_go(&mut self, pad: u8, seconds: f32) {
         for v in self.voices.iter_mut().filter(|v| !v.idle() && v.pad == pad) {

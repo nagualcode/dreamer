@@ -1,17 +1,21 @@
 [vendor]
 name = "Jardim Sonoro"
 id = "com.jardimsonoro"
-url = "https://github.com/nagualcode/dreamer"
+url = "https://github.com/nagualcode"
 au_manufacturer = "JdSn"
 
 [[plugin]]
-name = "Dreamer"
-bundle_id = "dreamer"
-crate = "dreamer"
+name = "D-Town"
+bundle_id = "d-town"
+crate = "d-town"
 category = "instrument"
-description = "A drum computer that dreams its drums: every hit is computed from struck bodies, stretched skins and moving air. No samples inside."
-fourcc = "Drmr"
-au3_subtype = "Drm3"
-au_tag = "Synthesizer"
+description = """
+A drum computer with its lid off: sixteen keys, twenty-eight kits from six \
+towns of the eighties, and no samples inside. Every hit is worked out from \
+struck bodies, stretched skins and moving air.
+"""
+fourcc = "DTwn"
+au3_subtype = "DTw3"
+au_tag = "Drums"
 vst3_subcategory = "Instrument|Drum"
-au3_name = "Dreamer (AUv3)"
+au3_name = "D-Town (AUv3)"

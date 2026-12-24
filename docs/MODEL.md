@@ -1,4 +1,4 @@
-# Dreamer: the model
+# D-Town: the model
 
 *For whoever changes the code, or wants to know why there is nothing to play back.
 Every figure here was measured; what was not is listed at the end.*
@@ -70,7 +70,7 @@ How to read them, from resyntheses made on purpose and judged by ear in earlier 
 
 **Two strokes of one drum are not at zero either.** Wires, beads and bronze never fall the same way
 twice, and a model has no reason to keep how they fell in one stroke. So the last three columns are
-the yardstick: the same drum of Dreamer against itself, with another grain of noise and another
+the yardstick: the same drum of D-Town against itself, with another grain of noise and another
 plate. All 448 pads, played by the instrument itself at full force:
 
 | | pads | fine | shape | grain | itself: fine | shape | grain |

@@ -4,7 +4,7 @@
     python3 cast.py REFERENCE_DIR MODELS_DIR search  also turn the knobs of related drums for pads without one
     python3 cast.py REFERENCE_DIR MODELS_DIR check   play every pad with the instrument itself and score it
 
-`search` and `check` play `target/release/dreamer-render`; build it first, and again after each write.
+`search` and `check` play `target/release/d-town-render`; build it first, and again after each write.
 
 REFERENCE_DIR/pads.tsv says what each pad should sound like: `kit`, `pad` (from 0), `file`, `db` and
 `pan` (-1 to 1) in the mix, `kin` (a file whose drum may stand in for this one, or empty) and `rate`
@@ -60,7 +60,7 @@ def play(kit, pad, rate=1.0, decay=1.0, tone=0.0, blend=0.0):
     """What the drum of a pad sounds like, struck at full force, out of the mix."""
     global _player
     if _player is None:
-        _player = subprocess.Popen([ROOT / "target/release/dreamer-render", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        _player = subprocess.Popen([ROOT / "target/release/d-town-render", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     _player.stdin.write(f"{kit} {pad} {rate:.6f} {decay:.5f} {tone:.4f} {blend:.4f}\n".encode())
     _player.stdin.flush()
     n = struct.unpack("<I", _player.stdout.read(4))[0]

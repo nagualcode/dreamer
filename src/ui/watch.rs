@@ -8,7 +8,7 @@
 //! nothing is painted but a sign of life every two seconds: when it stays
 //! away the window is closed, and the thread ends.
 
-use crate::params::DreamerParams;
+use crate::params::TownParams;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::{Builder, JoinHandle, park_timeout};
@@ -33,7 +33,7 @@ pub struct Watch {
 }
 
 impl Watch {
-    pub fn new(window: &egui::Context, params: &Arc<DreamerParams>) -> Self {
+    pub fn new(window: &egui::Context, params: &Arc<TownParams>) -> Self {
         let shared = Arc::new(Shared::default());
         let (ctx, params, s) = (window.clone(), params.clone(), shared.clone());
         let look = move || {
@@ -51,7 +51,7 @@ impl Watch {
                 }
             }
         };
-        let thread = Builder::new().name("dreamer-watch".into()).stack_size(64 << 10).spawn(look).ok();
+        let thread = Builder::new().name("d-town-watch".into()).stack_size(64 << 10).spawn(look).ok();
         Self { window: window.clone(), shared, thread }
     }
 
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_hit_asks_for_a_frame_and_silence_for_one_in_two_seconds() {
-        let (window, params) = (egui::Context::default(), Arc::new(DreamerParams::new()));
+        let (window, params) = (egui::Context::default(), Arc::new(TownParams::new()));
         let watch = Watch::new(&window, &params);
         paint(&window, &watch);
         assert!(!asks(&window, 200), "nothing happened");
@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn it_ends_at_once_with_the_panel() {
-        let (window, params) = (egui::Context::default(), Arc::new(DreamerParams::new()));
+        let (window, params) = (egui::Context::default(), Arc::new(TownParams::new()));
         let watch = Watch::new(&window, &params);
         assert!(watch.frame(&window) && !watch.frame(&egui::Context::default()), "another window needs another watch");
         let t = Instant::now();

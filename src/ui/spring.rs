@@ -23,11 +23,6 @@ impl Spring {
         Self { x, to: x, v: 0.0 }
     }
 
-    /// Push it, in units per second.
-    pub fn push(&mut self, v: f32) {
-        self.v += v;
-    }
-
     /// Advance by `dt` seconds, exactly, however long. True while it moves.
     pub fn step(&mut self, dt: f32, &Feel(k, z): &Feel) -> bool {
         let (x, v, w) = (self.x - self.to, self.v, k.sqrt());

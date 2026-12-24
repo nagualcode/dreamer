@@ -1,10 +1,10 @@
-# Dreamer
+# D-Town
 
 *A drum computer with no samples inside. It dreams every hit.*
 
-![Dreamer](docs/panel.png)
+![D-Town](docs/panel.png)
 
-Twenty-eight kits, sixteen pads, and not one recording. When a note arrives, Dreamer works out what
+Twenty-eight kits, sixteen pads, and not one recording. When a note arrives, D-Town works out what
 that drum would do: a body that rings with its own modes, a skin that tightens and relaxes, a stick
 that leaves it, a hand that stops it, and the air, wires, beads or bronze that rustle around. Then it
 forgets it again. An instrument that is not sounding does nothing at all.
@@ -46,8 +46,8 @@ Rust 1.92 or later, and `cargo truce` (`cargo install cargo-truce --version 6.3.
 ```sh
 cargo truce install            # build and install every format this system has
 cargo truce build              # only build, into target/bundles
-cargo run --release --no-default-features --features standalone --bin dreamer-standalone
-cargo run --release --no-default-features --bin dreamer-render -- night.wav "Velvet Hour" beat
+cargo run --release --no-default-features --features standalone --bin d-town-standalone
+cargo run --release --no-default-features --bin d-town-render -- night.wav "Velvet Hour" beat
 ```
 
 On Linux the build wants the headers of X11, XCB, Vulkan and ALSA (`libx11-dev libxcb1-dev
@@ -59,7 +59,7 @@ libjack-jackd2-dev`).
 ```sh
 cargo test --release --features rt-paranoid     # everything, with the real-time checker on
 cargo clippy --all-targets
-DREAMER_SHOTS=shots cargo test --release --lib every_size -- --ignored   # the panel at every size
+DTOWN_SHOTS=shots cargo test --release --lib every_size -- --ignored   # the panel at every size
 cargo test --release --lib cost -- --ignored --nocapture                 # what it costs, here
 ```
 

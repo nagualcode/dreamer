@@ -1,9 +1,9 @@
 //! Something to play, and a way to hear it without a host: used by
-//! `dreamer-render` and by the tests.
+//! `d-town-render` and by the tests.
 
 use crate::dsp::{Engine, PADS};
 use crate::kits;
-use crate::params::DreamerParams;
+use crate::params::TownParams;
 
 /// A hit: when (seconds), which pad, how hard.
 pub type Hit = (f64, usize, u8);
@@ -41,7 +41,7 @@ pub fn pads() -> Vec<Hit> {
 }
 
 /// Play `hits` with the knobs as they are, for `seconds`, in blocks of `block`.
-pub fn play(params: &DreamerParams, hits: &[Hit], seconds: f64, fs: f64, block: usize) -> [Vec<f32>; 2] {
+pub fn play(params: &TownParams, hits: &[Hit], seconds: f64, fs: f64, block: usize) -> [Vec<f32>; 2] {
     let mut e = Engine::new(fs);
     let mix = params.mix();
     let n = (seconds * fs) as usize;

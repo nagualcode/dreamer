@@ -1,4 +1,4 @@
-# Dreamer: the manual
+# D-Town: the manual
 
 *For the person playing it. How it works inside is in [`MODEL.md`](MODEL.md).*
 
@@ -8,9 +8,9 @@
 
 | System | What to do |
 |---|---|
-| macOS | Run `install.sh` next to the bundles, or copy `Dreamer.component`, `Dreamer.vst3` and `Dreamer.clap` into `~/Library/Audio/Plug-Ins/`. If macOS objects: `xattr -cr Dreamer.component`. |
-| Windows | Copy `Dreamer.vst3` to `C:\Program Files\Common Files\VST3`, `Dreamer.clap` to `C:\Program Files\Common Files\CLAP`. |
-| Linux | Copy `Dreamer.vst3` to `~/.vst3`, `Dreamer.clap` to `~/.clap`. |
+| macOS | Run `install.sh` next to the bundles, or copy `D-Town.component`, `D-Town.vst3` and `D-Town.clap` into `~/Library/Audio/Plug-Ins/`. If macOS objects: `xattr -cr D-Town.component`. |
+| Windows | Copy `D-Town.vst3` to `C:\Program Files\Common Files\VST3`, `D-Town.clap` to `C:\Program Files\Common Files\CLAP`. |
+| Linux | Copy `D-Town.vst3` to `~/.vst3`, `D-Town.clap` to `~/.clap`. |
 
 It is an instrument: put it on a MIDI track. It answers on every MIDI channel.
 
@@ -141,6 +141,6 @@ kit, its parameters do not.
 
 ## Without a host
 
-`dreamer-standalone` opens the panel and plays any MIDI keyboard
-(`--qwerty-keys` lets the computer's keys play). `dreamer-render` writes a WAV
-file: `dreamer-render night.wav "Velvet Hour" beat`.
+`d-town-standalone` opens the panel and plays any MIDI keyboard
+(`--qwerty-keys` lets the computer's keys play). `d-town-render` writes a WAV
+file: `d-town-render night.wav "Velvet Hour" beat`.

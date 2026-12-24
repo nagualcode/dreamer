@@ -1,20 +1,30 @@
-//! The panel: sixteen shapes that move when they are struck, six sliders for
-//! the one that is chosen, and one line for the whole instrument.
+//! The panel: a drum machine with its lid off. Sixteen keys, the cable that
+//! leads from them to six open pots, and a rail for what belongs to the whole
+//! instrument. The circuit board is the map of the town: every kit has its
+//! own, in the colour of its district.
 //!
-//! It draws only while something moves; at rest `watch.rs` wakes it when a
-//! drum is struck.
+//! `plan.rs` says where things go, `board.rs` draws what stands still and
+//! `parts.rs` knows what everything looks like. This file is what happens. It
+//! draws only while something moves; at rest `watch.rs` wakes it when a drum
+//! is struck.
 
+mod board;
 mod colour;
-mod form;
+mod parts;
+mod plan;
 mod spring;
 mod watch;
 
 use crate::dsp::PADS;
-use crate::kits::{self, HOURS, KITS, Kind};
-use crate::params::{AIR, DECAY, DreamerParams, IDS, KNOBS, LEVEL, P, PAN, TONE, TUNE};
-use colour::{Look, Tones, mix};
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
-use form::{Forms, Place};
+use crate::kits::{self, DISTRICTS, KITS, Kind};
+use crate::params::{AIR, DECAY, IDS, KNOBS, LEVEL, P, PAN, TONE, TUNE, TownParams};
+use crate::presets::{self, PRESETS, Preset};
+use board::Page;
+use colour::{Key, Look, ON_EPOXY, PRESSED, mix};
+use egui::epaint::{Mesh, TextShape};
+use egui::text::LayoutJob;
+use egui::{Align2, Color32, FontId, Id, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextFormat, Ui, UiBuilder, Vec2, pos2, vec2};
+use plan::{Label, Plan, Seat, cell, letters};
 use spring::{CALM, LIVELY, QUICK, Spring};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -22,65 +32,65 @@ use truce::prelude::*;
 use truce_egui::{EditorUi, EguiEditor};
 use watch::Watch;
 
-type Ctx = PluginContext<DreamerParams>;
+type Ctx = PluginContext<TownParams>;
 
-const SIZE: (u32, u32) = (840, 620);
-const MIN: (u32, u32) = (320, 480);
+const SIZE: (u32, u32) = (960, 640);
+const MIN: (u32, u32) = (320, 380);
 
-pub fn editor(params: Arc<DreamerParams>) -> Box<dyn Editor> {
+pub fn editor(params: Arc<TownParams>) -> Box<dyn Editor> {
     Box::new(sized(params, SIZE, Face::default()))
 }
 
-fn sized(params: Arc<DreamerParams>, size: (u32, u32), face: Face) -> EguiEditor<DreamerParams> {
+fn sized(params: Arc<TownParams>, size: (u32, u32), face: Face) -> EguiEditor<TownParams> {
     EguiEditor::with_ui(params, size, face).resizable(true).maximizable(true).min_size(MIN)
 }
 
-/// The sliders of a pad, top to bottom: knob, name, where it is neutral.
+/// The pots of a pad: knob, name, and where it is neutral.
 const RACK: [(usize, &str, f32); KNOBS] = [(TUNE, "Tune", 0.5), (DECAY, "Decay", 0.5), (TONE, "Tone", 0.5), (AIR, "Air", 0.5), (LEVEL, "Level", 0.8), (PAN, "Pan", 0.5)];
-/// The sliders of the whole instrument, after the pad's.
+/// The pots of the whole instrument, after the pad's.
 const ALL: [(P, &str, f32); 3] = [(P::Swing, "Swing", 0.0), (P::Drift, "Drift", 0.0), (P::Volume, "Volume", 0.8)];
-const SLIDERS: usize = KNOBS + ALL.len();
+const POTS: usize = KNOBS + ALL.len();
+/// The slide switches: which steps swing, and which notes play the pads.
+const SWITCHES: [(P, [&str; 2]); 2] = [(P::Eighths, ["1/16", "1/8"]), (P::White, ["Drum map", "White keys"])];
 
-/// Buttons, by the place of their springs.
-const WALK: usize = 0;
-const GRID: usize = 2;
-const KEYS: usize = 4;
-const TABS: usize = 6;
-const DAY: usize = 8;
-const RESET: usize = 9;
-const NAME: usize = 10;
-const CHIPS: usize = 11;
-const BUTTONS: usize = CHIPS + KITS.len();
+/// Small keys, by the place of their springs.
+const STEPS: usize = 0;
+const TABS: usize = 2;
+const LAMP: usize = 4;
+const RESET: usize = 5;
+const TAPE: usize = 6;
+const BUTTONS: usize = 7;
 
-/// How a pad is moving.
+/// A finger's way from one end of a pot to the other, points.
+const TURN: f32 = 210.0;
+
+/// How a key is moving.
 #[derive(Clone, Copy, Default)]
 struct Beat {
-    /// Held, chosen or at rest: its size.
-    size: Spring,
-    /// How far it has melted into its struck shape.
-    shape: Spring,
-    turn: Spring,
+    down: Spring,
     chosen: Spring,
-    /// The light of the last hit, and the wave running out of it; 0 = gone.
+    /// The light of the last hit; 0 = gone.
     glow: f32,
-    wave: f32,
 }
 
 impl Beat {
     fn strike(&mut self, force: f32) {
-        self.shape.x = force.max(self.shape.x);
-        self.size.push(2.6 * force);
-        self.turn.push(5.0 * force);
+        self.down.x = force.max(self.down.x);
         self.glow = force.max(self.glow);
-        self.wave = force;
     }
 
     fn step(&mut self, dt: f32) -> bool {
-        self.glow = if self.glow > 0.01 { self.glow * (-dt / 0.16).exp() } else { 0.0 };
-        self.wave = if self.wave > 0.02 { self.wave * (-dt / 0.14).exp() } else { 0.0 };
-        let springs = self.size.step(dt, &LIVELY) | self.shape.step(dt, &LIVELY) | self.turn.step(dt, &LIVELY) | self.chosen.step(dt, &QUICK);
-        springs || self.glow > 0.0 || self.wave > 0.0
+        self.glow = if self.glow > 0.01 { self.glow * (-dt / 0.13).exp() } else { 0.0 };
+        self.down.step(dt, &QUICK) | self.chosen.step(dt, &QUICK) | (self.glow > 0.0)
     }
+}
+
+/// A hit on its way through the cable: which wire, how far, how hard.
+#[derive(Clone, Copy)]
+struct Pulse {
+    pad: usize,
+    at: f32,
+    force: f32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -89,46 +99,36 @@ struct Button {
     on: Spring,
 }
 
+/// What the kept drawing of the board was made for.
+type Drawn = (Rect, usize, Page, u8, u32);
+
 /// What the panel remembers from one frame to the next.
+#[derive(Default)]
 pub struct Face {
-    forms: Forms,
     pads: [Beat; PADS],
     /// Hits seen so far, pad by pad.
     seen: [u32; PADS],
+    pulses: Vec<Pulse>,
+    /// Where the frame around the chosen key is: column and row.
+    frame: [Spring; 2],
     kit: Option<usize>,
-    hue: Spring,
-    day: Spring,
-    /// The new name slides in: 1 to 0.
-    name: Spring,
+    /// The kit before, while its board is being taken out: 1 to 0.
+    before: usize,
+    swap: Spring,
+    light: Spring,
     list: Spring,
-    shown: [Spring; SLIDERS],
-    grip: [Spring; SLIDERS],
-    held: Option<usize>,
+    shown: [Spring; POTS],
+    grip: [Spring; POTS],
+    /// The pot in the hand, and where it would be without its neutral place.
+    held: Option<(usize, f32)>,
+    slides: [Spring; 2],
     buttons: [Button; BUTTONS],
     /// The second page of a narrow sheet.
     second: bool,
+    plan: Option<Plan>,
+    board: Option<(Drawn, Arc<Mesh>)>,
+    old: Option<Arc<Mesh>>,
     watch: Option<Watch>,
-}
-
-impl Default for Face {
-    fn default() -> Self {
-        Self {
-            forms: Forms::default(),
-            pads: Default::default(),
-            seen: [0; PADS],
-            kit: None,
-            hue: Spring::default(),
-            day: Spring::default(),
-            name: Spring::default(),
-            list: Spring::default(),
-            shown: Default::default(),
-            grip: Default::default(),
-            held: None,
-            buttons: [Button::default(); BUTTONS],
-            second: false,
-            watch: None,
-        }
-    }
 }
 
 /// One frame: what is drawn on, and with which colours.
@@ -137,64 +137,32 @@ struct Frame<'a> {
     ctx: &'a Ctx,
     look: Look,
     dt: f32,
-    /// One pixel, in points.
-    px: f32,
     moving: bool,
 }
 
-/// Where everything goes, from the room there is.
-struct Plan {
-    head: Rect,
-    grid: Rect,
-    sheet: Rect,
-    /// None when the instrument's own controls share the sheet.
-    bar: Option<Rect>,
-}
-
-/// Below this one line cannot hold the instrument's controls.
-const ROOMY: f32 = 560.0;
-
-fn plan(all: Rect) -> Plan {
-    let gap = (0.024 * all.width().min(all.height())).clamp(8.0, 18.0);
-    let r = all.shrink(1.3 * gap);
-    let wide = r.width() >= ROOMY && r.width() > 1.12 * r.height();
-    // In a very wide window it all stays together in the middle.
-    let r = Rect::from_center_size(r.center(), vec2(r.width().min(if wide { 1.5 } else { 1.0 } * r.height()), r.height()));
-    let roomy = r.width() >= ROOMY;
-    let head = r.with_max_y(r.top() + if roomy { (0.145 * r.height()).clamp(70.0, 104.0) } else if r.height() < 560.0 { 44.0 } else { 84.0 });
-    let bar = roomy.then(|| r.with_min_y(r.bottom() - (0.1 * r.height()).clamp(50.0, 68.0)));
-    let mid = Rect::from_min_max(pos2(r.left(), head.bottom() + gap), pos2(r.right(), bar.map_or(r.bottom(), |b| b.top() - gap)));
-    if wide {
-        let side = mid.height().min(0.56 * mid.width());
-        let grid = Rect::from_min_size(mid.min, Vec2::splat(side));
-        return Plan { head, grid, sheet: mid.with_min_x(grid.right() + gap), bar };
+impl Frame<'_> {
+    /// Draw a few parts.
+    fn put(&self, parts: impl FnOnce(&mut parts::Shapes)) {
+        let mut out = Vec::with_capacity(16);
+        parts(&mut out);
+        self.ui.painter().extend(out);
     }
-    // Six sliders under each other, unless that leaves too little for the
-    // pads or the window is wide enough for two columns.
-    let (six, three) = (6.0 * 38.0 + 66.0, 3.0 * 42.0 + 66.0);
-    let need = if !roomy && mid.height() - gap - six > 0.68 * mid.width() { six } else { f32::max(three, 0.3 * mid.height()) };
-    let side = mid.width().min(mid.height() - gap - need);
-    let grid = Rect::from_min_size(pos2(mid.center().x - 0.5 * side, mid.top()), Vec2::splat(side));
-    let top = grid.bottom() + gap;
-    let tall = (mid.bottom() - top).min(if need == six { 6.0 } else { 3.0 } * 58.0 + 76.0);
-    Plan { head, grid, sheet: Rect::from_min_size(pos2(mid.left(), top), vec2(mid.width(), tall)), bar }
 }
 
 fn text(size: f32) -> FontId {
-    FontId::proportional(size)
+    FontId::proportional(size.max(1.0))
 }
 fn display(size: f32) -> FontId {
-    FontId::monospace(size)
+    FontId::monospace(size.max(1.0))
+}
+
+fn wide(p: &Painter, s: &str, font: &FontId) -> f32 {
+    p.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size().x
 }
 
 /// The largest size up to `font`'s at which `s` is at most `room` wide.
 fn fit(p: &Painter, s: &str, font: &FontId, room: f32) -> f32 {
-    let w = p.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size().x;
-    font.size * (room / w.max(1.0)).min(1.0)
-}
-
-fn round(r: f32) -> CornerRadius {
-    CornerRadius::same(r.clamp(0.0, 255.0) as u8)
+    font.size * (room / wide(p, s, font).max(1.0)).clamp(0.05, 1.0)
 }
 
 /// An open angle pointing along `along`, for "before", "next" and "more".
@@ -202,39 +170,52 @@ fn chevron(p: &Painter, at: Pos2, along: Vec2, size: f32, colour: Color32) {
     let tip = at + 0.5 * size * along;
     for side in [-1.0, 1.0] {
         let end = at - 0.5 * size * along + side * size * along.rot90();
-        p.line_segment([tip, end], Stroke::new(2.4_f32, colour));
-        p.circle_filled(end, 1.2, colour);
+        p.line_segment([tip, end], Stroke::new(0.4 * size, colour));
+        p.circle_filled(end, 0.2 * size, colour);
     }
-    p.circle_filled(tip, 1.2, colour);
+    p.circle_filled(tip, 0.2 * size, colour);
 }
 
-/// What is on a button.
+/// What is on a small key.
 enum Mark<'a> {
     Text(&'a str),
     Before,
     Next,
+    Lamp,
 }
 
-impl EditorUi<DreamerParams> for Face {
+impl EditorUi<TownParams> for Face {
     fn ui(&mut self, ui: &mut Ui, ctx: &Ctx) {
         let dt = ui.input(|i| i.stable_dt).min(0.05);
         let mut moving = self.listen(ctx);
-        moving |= self.hue.step(dt, &CALM) | self.day.step(dt, &CALM) | self.name.step(dt, &CALM) | self.list.step(dt, &QUICK);
+        moving |= self.light.step(dt, &CALM) | self.swap.step(dt, &CALM) | self.list.step(dt, &QUICK);
+        for s in self.frame.iter_mut().chain(&mut self.slides) {
+            moving |= s.step(dt, &LIVELY);
+        }
         for b in &mut self.pads {
             moving |= b.step(dt);
         }
-        let look = Look::new(self.hue.x, self.day.x);
         let all = ui.max_rect();
-        ui.painter().rect_filled(all, 0, look.ground);
-        let px = 1.0 / ui.ctx().pixels_per_point();
-        let mut f = Frame { ui, ctx, look, dt, px, moving };
-        let plan = plan(all);
-        self.head(&mut f, plan.head);
-        self.grid(&mut f, plan.grid);
-        self.sheet(&mut f, plan.sheet, plan.bar.is_none());
-        if let Some(bar) = plan.bar {
-            self.bar(&mut f, bar);
+        if self.plan.as_ref().is_none_or(|p| p.all != all) {
+            self.plan = Some(Plan::new(all));
         }
+        let Some(plan) = self.plan.take() else { return };
+        let kit = self.kit.unwrap_or(0);
+        let mut look = Look::new(kit, self.light.x);
+        self.backdrop(ui, &plan, kit, &look);
+        if self.swap.x > 0.0 {
+            look = look.toward(&Look::new(self.before, self.light.x), self.swap.x);
+        }
+        let mut f = Frame { ui, ctx, look, dt, moving };
+        self.cable(&mut f, &plan);
+        self.head(&mut f, &plan);
+        self.keys(&mut f, &plan);
+        self.sheet(&mut f, &plan);
+        if plan.rail.is_some() {
+            let ink = f.look.on_rail;
+            self.groove(&mut f, &plan, ink);
+        }
+        self.plan = Some(plan);
 
         if f.moving {
             f.ui.ctx().request_repaint();
@@ -257,95 +238,172 @@ impl Face {
             if n != self.seen[k] {
                 self.seen[k] = n;
                 if !first {
-                    self.pads[k].strike(0.35 + 0.65 * (n & 127) as f32 / 127.0);
+                    let force = 0.35 + 0.65 * (n & 127) as f32 / 127.0;
+                    self.pads[k].strike(force);
+                    if self.pulses.len() < 96 {
+                        self.pulses.push(Pulse { pad: k, at: 0.0, force });
+                    }
                     news = true;
                 }
             }
         }
         let kit = p.kit_index();
         if self.kit != Some(kit) {
+            if let Some(before) = self.kit {
+                self.before = before;
+                self.swap.x = 1.0;
+                self.old = self.board.take().map(|b| b.1);
+            }
             self.kit = Some(kit);
             news = true;
-            if first {
-                self.hue = Spring::at(KITS[kit].hue);
-            } else {
-                // Round the wheel the short way, and a wave through the pads.
-                self.hue.to = self.hue.x + (KITS[kit].hue - self.hue.x + 180.0).rem_euclid(360.0) - 180.0;
-                self.name.x = 1.0;
-                for (k, b) in self.pads.iter_mut().enumerate() {
-                    b.turn.push(if (k + k / 4).is_multiple_of(2) { 6.0 } else { -6.0 });
-                    b.size.push(-1.6);
-                }
-            }
         }
-        self.day.to = f32::from(u8::from(p.day.load()));
+        self.light.to = f32::from(u8::from(!p.dark.load()));
         self.list.to = f32::from(u8::from(p.stage.browsing.load(Ordering::Relaxed)));
         let pad = p.pad.load() as usize % PADS;
+        (self.frame[0].to, self.frame[1].to) = ((pad % 4) as f32, (pad / 4) as f32);
         for (k, b) in self.pads.iter_mut().enumerate() {
             b.chosen.to = f32::from(u8::from(k == pad));
         }
+        for (s, (id, _)) in self.slides.iter_mut().zip(SWITCHES) {
+            s.to = ctx.get_param(id);
+        }
         if first {
-            self.day.x = self.day.to;
-            self.list.x = self.list.to;
-            for b in &mut self.pads {
-                b.chosen.x = b.chosen.to;
+            for s in [&mut self.light, &mut self.list].into_iter().chain(&mut self.frame).chain(&mut self.slides).chain(self.pads.iter_mut().map(|b| &mut b.chosen)) {
+                s.x = s.to;
             }
         }
         news
     }
 
-    /// Put `kit` on the pads, every knob as the kit has it.
-    fn pick(ctx: &Ctx, kit: usize) {
-        ctx.automate(P::Kit, kit as f64 / (KITS.len() - 1) as f64);
-        for pad in 0..PADS {
-            Self::clear(ctx, pad);
-        }
-    }
-
-    fn clear(ctx: &Ctx, pad: usize) {
-        for (knob, _, neutral) in RACK {
-            let id = IDS[pad][knob];
-            if (ctx.get_param(id) - neutral).abs() > 1e-4 {
-                ctx.automate(id, f64::from(neutral));
+    /// Put a kit or a preset on the pads. What a preset does not mention, and
+    /// a kit does not have, stays: volume, the notes, and with a kit the groove.
+    fn load(ctx: &Ctx, kit: usize, preset: Option<&Preset>) {
+        let there = presets::loaded(kit, preset);
+        let groove = [P::Swing, P::Eighths, P::Drift].into_iter().filter(|_| preset.is_some());
+        for id in std::iter::once(P::Kit).chain(groove).chain(IDS.into_iter().flatten()) {
+            let to = there.get_normalized(id.into()).unwrap_or(0.0);
+            if (f64::from(ctx.get_param(id)) - to).abs() > 1e-5 {
+                ctx.automate(id, to);
             }
         }
     }
 
-    /// The name of the kit, and what leads to the others.
-    fn head(&mut self, f: &mut Frame, r: Rect) {
-        let kit = self.kit.unwrap_or(0);
+    fn page(&self, plan: &Plan) -> Page {
+        match (self.list.x > 0.5, plan.rail.is_none() && self.second) {
+            (true, _) => Page::List,
+            (_, true) => Page::Groove,
+            _ => Page::Pots,
+        }
+    }
+
+    /// The board, drawn when it changes. A new one slides in over the old.
+    fn backdrop(&mut self, ui: &Ui, plan: &Plan, kit: usize, look: &Look) {
+        let px = 1.0 / ui.ctx().pixels_per_point();
+        let page = self.page(plan);
+        let made_for = (plan.all, kit, page, (look.light * 255.0) as u8, px.to_bits());
+        let mesh = match &self.board {
+            Some((k, m)) if *k == made_for => m.clone(),
+            _ => {
+                let m = board::draw(plan, kit, page, look, px);
+                self.board = Some((made_for, m.clone()));
+                m
+            }
+        };
+        let p = ui.painter();
+        if self.swap.x <= 0.0 {
+            self.old = None;
+        }
+        if let Some(old) = &self.old {
+            let edge = plan.all.left() + plan.all.width() * (1.0 - self.swap.x);
+            p.with_clip_rect(plan.all.with_min_x(edge)).add(Shape::Mesh(old.clone()));
+            p.with_clip_rect(plan.all.with_max_x(edge)).add(Shape::Mesh(mesh));
+        } else {
+            p.add(Shape::Mesh(mesh));
+        }
+    }
+
+    /// The wire of the chosen pad is lit from end to end, and every hit runs
+    /// through its own.
+    fn cable(&mut self, f: &mut Frame, plan: &Plan) {
+        let Some(c) = &plan.ribbon else { return self.pulses.clear() };
+        let pads = &KITS[self.kit.unwrap_or(0)].pads;
+        let long = parts::length(&c.wires[0]);
+        let mut out = Vec::new();
+        for (k, w) in c.wires.iter().enumerate() {
+            let on = self.pads[k].chosen.x.clamp(0.0, 1.0);
+            if on > 0.01 {
+                let lit = f.look.keys[family(pads[k].1)].lit;
+                out.push(Shape::line(w.clone(), Stroke::new(3.2 * c.pitch, lit.gamma_multiply(0.22 * on))));
+                out.push(Shape::line(w.clone(), Stroke::new(1.2 * c.pitch, lit.gamma_multiply(on))));
+            }
+        }
+        for p in &mut self.pulses {
+            p.at += f.dt * long / 0.8;
+            let lit = f.look.keys[family(pads[p.pad].1)].lit;
+            // A bright head and a tail that fades.
+            for k in 0..6 {
+                let (tail, strong) = (13.0 * p.force * k as f32, (1.0 - k as f32 / 6.0).powi(2));
+                let s = parts::stretch(&c.wires[p.pad], p.at - tail - 13.0 * p.force, p.at - tail);
+                if s.len() > 1 {
+                    out.push(Shape::line(s.clone(), Stroke::new((1.4 + 3.0 * p.force) * c.pitch, lit.gamma_multiply(0.34 * strong))));
+                    out.push(Shape::line(s, Stroke::new(1.3 * c.pitch, mix(lit, Color32::WHITE, 0.75).gamma_multiply(strong))));
+                }
+            }
+        }
+        self.pulses.retain(|p| p.at < long + 80.0);
+        f.moving |= !self.pulses.is_empty();
+        f.ui.painter().extend(out);
+    }
+
+    /// The name of the kit on its label, and what leads to the others.
+    fn head(&mut self, f: &mut Frame, plan: &Plan) {
+        let (kit, h, u) = (self.kit.unwrap_or(0), &plan.head, plan.u);
         let (k, look, n) = (&KITS[kit], f.look, KITS.len());
         let p = f.ui.painter().clone();
-        let slide = self.name.x;
-        let ink = mix(look.ink, look.ground, slide);
+        let preset = presets::current(f.ctx.params());
+        let (name, note) = preset.map_or((k.name, k.note), |p| (p.name, p.note));
 
-        // Three ways to stand: everything on one line with a note below it,
-        // two lines, or the name alone between its buttons.
-        let roomy = r.width() >= ROOMY;
-        let single = !roomy && r.height() < 60.0;
-        let small = if roomy { 44.0 } else if single { r.height() } else { 34.0 };
-        let day = Rect::from_min_size(pos2(r.right() - small, r.top() + if roomy { 0.5 * (r.height() - small) } else { 0.0 }), Vec2::splat(small));
-        if !single {
-            let mark = p.text(r.left_top(), Align2::LEFT_TOP, "Dreamer", text(14.0), look.main.lit);
-            p.text(mark.right_top() + vec2(9.0, 0.0), Align2::LEFT_TOP, HOURS[k.hour as usize].1, text(14.0), look.soft);
+        let (_, city, _, code) = DISTRICTS[k.district as usize];
+        if let Some(c) = h.city {
+            p.text(c.left_center(), Align2::LEFT_CENTER, city, display(fit(&p, city, &display(15.0), c.width())), look.print);
         }
-        let (walk, room, size) = if roomy {
-            let walk = Rect::from_min_size(pos2(day.left() - 112.0, day.top()), vec2(100.0, small));
-            let room = Rect::from_min_max(pos2(r.left(), r.top() + 15.0), pos2(walk.left() - 16.0, r.bottom() - 19.0));
-            (walk, room.translate(vec2(0.0, -1.0)), 0.90 * room.height())
-        } else {
-            let row = if single { r.with_max_x(day.left() - 6.0) } else { r.with_min_y(r.bottom() - 46.0) };
-            (row, row.shrink2(vec2(54.0, 0.0)), 34.0)
-        };
-        let size = fit(&p, k.name, &display(size), room.width() - if roomy { 44.0 } else { 30.0 });
-        let galley = p.layout_no_wrap(k.name.to_owned(), display(size), ink);
-        let w = galley.size().x;
-        let left = if roomy { room.left() } else { room.center().x - 0.5 * w - 9.0 };
+        if let Some(s) = h.street {
+            // The street has the name of its district at one end, and what
+            // there is to say about the address at the other.
+            let size = 0.70 * s.height();
+            let end = s.right() - 2.2 * s.height();
+            let x = h.tape.left().max(s.left() + 8.0);
+            let room = end - x - 24.0 - wide(&p, city, &display(size));
+            let both = fit(&p, note, &text(size), room) > 0.8 * size;
+            if both {
+                p.text(pos2(end, s.center().y), Align2::RIGHT_CENTER, city, display(size), look.on_street);
+            }
+            let x = if both { x } else { s.left() + 4.0 };
+            let size = fit(&p, note, &text(size), if both { room } else { end - x });
+            p.text(pos2(x, s.center().y), Align2::LEFT_CENTER, note, text(size), look.on_street);
+        }
+        if let (Some(r), Page::Pots) = (plan.spare, self.page(plan)) {
+            let s = board::Spare::new(r, u);
+            let words = "64 modes, 24 bands, no samples";
+            let size = fit(&p, words, &text(0.52 * s.chip.height()), s.chip.width() - 20.0);
+            p.text(s.chip.center() + vec2(3.0, 0.0), Align2::CENTER_CENTER, words, text(size), ON_EPOXY);
+            p.text(s.resistor - vec2(0.0, 0.15 * s.long), Align2::CENTER_BOTTOM, format!("R{code}"), text((10.5 * u).max(10.0)), look.soft);
+        }
 
-        // The name is a button: it opens the list.
-        let hit = Rect::from_min_max(pos2(left, room.top()), pos2(left + w + 34.0, room.bottom()));
-        let resp = f.ui.interact(hit, Id::new("name"), Sense::click());
-        let b = &mut self.buttons[NAME];
+        // The label is a button: it opens the directory.
+        let letters = |size: f32| {
+            let format = TextFormat { font_id: display(size), color: PRESSED, extra_letter_spacing: 0.055 * size, ..Default::default() };
+            p.layout_job(LayoutJob::single_section(name.to_uppercase(), format))
+        };
+        let size = 0.62 * h.tape.height();
+        let spare = 2.05 * size;
+        let galley = letters(size);
+        let galley = if galley.size().x + spare > h.tape.width() { letters(size * (h.tape.width() - spare) / galley.size().x) } else { galley };
+        let long = galley.size().x + spare;
+        let x = if h.left { h.tape.left() } else { h.tape.center().x - 0.5 * long };
+        let r = Rect::from_min_size(pos2(x, h.tape.top() + 0.05 * h.tape.height()), vec2(long, 0.9 * h.tape.height()));
+        let resp = f.ui.interact(r.union(h.tape.shrink2(vec2(0.2 * h.tape.width(), 0.0))), Id::new("tape"), Sense::click());
+        let b = &mut self.buttons[TAPE];
         b.press.to = f32::from(u8::from(resp.is_pointer_button_down_on()));
         b.on.to = f32::from(u8::from(resp.hovered()));
         f.moving |= b.press.step(f.dt, &QUICK) | b.on.step(f.dt, &QUICK);
@@ -353,347 +411,330 @@ impl Face {
             f.ctx.params().stage.browsing.fetch_xor(true, Ordering::Relaxed);
             f.moving = true;
         }
-        let colour = mix(ink, look.main.lit, 0.6 * b.on.x);
-        let shift = vec2(26.0 * slide + 3.0 * b.press.x, 0.0);
-        p.galley_with_override_text_color(pos2(left, room.center().y - 0.5 * galley.size().y) + shift, galley, colour);
+        // A new one is stuck on from the right.
+        let r = r.translate(vec2(34.0 * self.swap.x, 1.5 * b.press.x));
+        let fill = mix(look.tape, PRESSED, 0.10 * b.on.x);
+        f.put(|o| parts::tape(o, r, fill));
+        let left = pos2(r.left() + 0.42 * size, r.center().y - 0.5 * galley.size().y + 0.02 * size);
+        p.add(TextShape::new(left + vec2(0.0, 1.2), galley.clone(), PRESSED).with_override_text_color(Color32::from_black_alpha(110)));
+        p.galley(left, galley, PRESSED);
         let along = Vec2::angled((0.5 - self.list.x) * std::f32::consts::PI);
-        chevron(&p, pos2(left + w + 18.0, room.center().y + 0.06 * size) + shift, along, 5.0, mix(look.soft, look.main.lit, b.on.x.max(self.list.x)));
-        if roomy {
-            let size = fit(&p, k.note, &text(14.0), walk.left() - 16.0 - r.left());
-            p.text(r.left_bottom(), Align2::LEFT_BOTTOM, k.note, text(size), mix(look.soft, look.ground, slide));
-        }
+        chevron(&p, pos2(r.right() - 0.75 * size, r.center().y), along, 0.24 * size, PRESSED);
 
-        let step = if roomy {
-            self.pair(f, walk, WALK, None, [Mark::Before, Mark::Next])
-        } else {
-            let end = |x: f32| Rect::from_min_size(pos2(x, walk.top()), vec2(46.0, walk.height()));
-            let before = self.button(f, end(walk.left()), WALK, false, &Mark::Before).clicked();
-            let next = self.button(f, end(walk.right() - 46.0), WALK + 1, false, &Mark::Next).clicked();
-            if before { Some(0) } else { next.then_some(1) }
-        };
-        match step {
-            Some(0) => Self::pick(f.ctx, (kit + n - 1) % n),
-            Some(_) => Self::pick(f.ctx, (kit + 1) % n),
-            None => {}
+        let before = self.button(f, h.steps[0], STEPS, false, &Mark::Before).clicked();
+        let next = self.button(f, h.steps[1], STEPS + 1, false, &Mark::Next).clicked();
+        if before || next {
+            Self::load(f.ctx, (kit + if next { 1 } else { n - 1 }) % n, None);
         }
-
-        // Night and day: the moon's shadow leaves, and rays come out.
-        if self.button(f, day, DAY, false, &Mark::Text("")).clicked() {
-            let d = &f.ctx.params().day;
+        if self.button(f, h.lamp, LAMP, false, &Mark::Lamp).clicked() {
+            let d = &f.ctx.params().dark;
             d.store(!d.load());
             f.moving = true;
-        }
-        let (c, u, d) = (day.center(), 0.021 * small, self.day.x);
-        p.circle_filled(c, (11.0 - 3.6 * d) * u, look.ink);
-        p.circle_filled(c + vec2(5.0 + 14.0 * d, -3.8 - 11.0 * d) * u, 9.2 * u * (1.0 - d), look.raised);
-        for k in 0..8 {
-            let way = Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_4 + 0.8 * d);
-            p.circle_filled(c + 12.0 * u * d * way, 1.7 * u * d, look.ink);
         }
     }
 
     /// Four rows of four, the first at the bottom left.
-    fn grid(&mut self, f: &mut Frame, r: Rect) {
+    fn keys(&mut self, f: &mut Frame, plan: &Plan) {
         let params = f.ctx.params().clone();
-        let kit = &KITS[self.kit.unwrap_or(0)];
+        let kit = self.kit.unwrap_or(0);
         let white = params.white.value();
-        let cell = r.width() / 4.0;
         let p = f.ui.painter().clone();
+        let size = cell(plan.keys, 0).size();
+        let small = size.x.min(size.y);
+        let (gap, radius, travel) = ((0.032 * small).max(2.0), (0.085 * small).clamp(4.0, 12.0), (0.075 * small).clamp(3.5, 10.0));
+
+        // A line on the board around the chosen key. It glides.
+        let (first, col, row) = (cell(plan.keys, 0), self.frame[0].x, self.frame[1].x);
+        let ring = first.translate(vec2(col * size.x, -row * size.y)).shrink(0.4 * gap);
+        p.rect_stroke(ring, parts::round(radius + gap), Stroke::new((0.022 * small).clamp(1.6, 3.0), PRESSED), StrokeKind::Inside);
+
         for k in 0..PADS {
-            let (name, kind) = kit.pads[k];
-            let at = pos2(r.left() + (0.5 + (k % 4) as f32) * cell, r.bottom() - (0.5 + (k / 4) as f32) * cell);
-            let full = 0.5 * cell;
-            let resp = f.ui.interact(Rect::from_center_size(at, Vec2::splat(cell - 2.0)), Id::new(("pad", k)), Sense::click_and_drag());
-            let down = resp.is_pointer_button_down_on();
-            if let Some(to) = resp.interact_pointer_pos().filter(|_| down && f.ui.input(|i| i.pointer.primary_pressed())) {
+            let (name, kind) = KITS[kit].pads[k];
+            let r = cell(plan.keys, k);
+            let resp = f.ui.interact(r, Id::new(("pad", k)), Sense::click_and_drag());
+            let held = resp.is_pointer_button_down_on();
+            if let Some(to) = resp.interact_pointer_pos().filter(|_| held && f.ui.input(|i| i.pointer.primary_pressed())) {
                 // Loud in the middle, soft at the rim.
-                let far = ((to - at).length() / full).clamp(0.0, 1.0);
+                let far = (2.0 * (to - r.center()) / r.size()).length().min(1.0);
                 params.stage.force.store((127.0 - 92.0 * far * far) as u32, Ordering::Relaxed);
                 params.stage.knock.fetch_or(1 << k, Ordering::Relaxed);
                 params.pad.store(k as u32);
                 f.moving = true;
             }
             let b = &mut self.pads[k];
-            b.size.to = if down { 0.86 } else { 0.90 + 0.07 * b.chosen.to };
-            if b.size.x == 0.0 {
-                b.size.x = b.size.to;
-            }
-            f.moving |= b.size.x != b.size.to;
+            b.down.to = if held { 1.0 } else { 0.42 * b.chosen.to };
+            f.moving |= b.down.x != b.down.to;
 
-            let t = &f.look.family[family(kind)];
-            let light = b.chosen.x.max(b.glow);
-            let mut fill = mix(t.rest, t.lit, light);
-            if resp.hovered() {
-                fill = mix(fill, t.on_rest, 0.06);
-            }
-            let place = Place { at, radius: full * b.size.x, turn: 0.35 * b.turn.x };
-            let struck = b.shape.x.clamp(-0.3, 1.2);
-            if b.wave > 0.0 {
-                let out = Place { radius: full * (b.size.x + 0.30 * (1.0 - b.wave)), ..place };
-                p.add(self.forms.line(kind, struck, out, f.px, 1.5 + 2.0 * b.wave, t.lit.gamma_multiply(0.8 * b.wave)));
-            }
-            p.add(self.forms.fill(kind, struck, place, f.px, fill));
+            let key = &f.look.keys[family(kind)];
+            let face = if resp.hovered() { mix(key.face, Color32::WHITE, 0.10) } else { key.face };
+            let key = Key { face, ..*key };
+            let mut out = Vec::with_capacity(16);
+            let face = parts::key(&mut out, r.shrink(gap), b.down.x, radius, travel, &key);
+            let pad = (0.085 * small).max(4.5);
+            let led = (0.034 * small).clamp(1.8, 4.0);
+            parts::led(&mut out, pos2(face.right() - pad - 0.6 * led, face.top() + pad + 0.8 * led), led, f.look.lamp, b.glow.max(0.32 * b.chosen.x));
+            p.extend(out);
 
-            let ink = colour::on(fill, t);
-            let room = self.forms.room(kind) * full * 0.9;
-            let size = (0.24 * full).clamp(10.5, 17.0);
-            let lines: Vec<&str> = if fit(&p, name, &text(size), room) < size { name.split(' ').collect() } else { vec![name] };
+            // The note at the top, the name at the bottom, in two lines if
+            // one is too long.
+            let room = face.width() - 1.9 * pad;
+            let size = (0.150 * small + 1.5).clamp(10.5, 21.0);
+            let lines: Vec<&str> = if fit(&p, name, &text(size), room) < 0.92 * size { name.split(' ').collect() } else { vec![name] };
             let size = lines.iter().map(|l| fit(&p, l, &text(size), room)).fold(size, f32::min);
-            let tall = 1.12 * size;
-            let top = at.y - 0.5 * tall * (lines.len() as f32 + 0.85);
-            for (i, line) in lines.iter().enumerate() {
-                p.text(pos2(at.x, top + (i as f32 + 0.5) * tall), Align2::CENTER_CENTER, line, text(size), ink);
+            for (i, line) in lines.iter().rev().enumerate() {
+                p.text(pos2(face.left() + pad, face.bottom() - 0.72 * pad - i as f32 * 1.08 * size), Align2::LEFT_BOTTOM, line, text(size), key.ink);
             }
-            if let Some(n) = kits::note_of(k, white, self.kit.unwrap_or(0)) {
-                p.text(pos2(at.x, top + (lines.len() as f32 + 0.42) * tall), Align2::CENTER_CENTER, note_name(n), text(0.80 * size), mix(fill, ink, 0.62));
+            if let Some(n) = kits::note_of(k, white, kit) {
+                p.text(pos2(face.left() + pad, face.top() + 0.62 * pad), Align2::LEFT_TOP, note_name(n), text((0.76 * size).max(9.5)), mix(key.face, key.ink, 0.68));
             }
         }
     }
 
-    /// The chosen pad's sliders, or the list of kits; in a narrow window the
-    /// instrument's own sliders too, on a second page.
-    fn sheet(&mut self, f: &mut Frame, r: Rect, shared: bool) {
-        let p = f.ui.painter().clone();
-        p.rect_filled(r, round((0.075 * r.height()).clamp(18.0, 28.0)), f.look.panel);
-        let r = r.shrink((0.04 * r.width()).clamp(10.0, 18.0));
-        if self.list.x > 0.5 {
-            return self.kits(f, r);
+    /// The chosen pad's pots, or the directory; in a narrow window the
+    /// instrument's own controls too, on a second page.
+    fn sheet(&mut self, f: &mut Frame, plan: &Plan) {
+        let page = self.page(plan);
+        if page == Page::List {
+            return self.directory(f, plan);
         }
+        let s = &plan.sheet;
         let params = f.ctx.params().clone();
         let pad = params.pad.load() as usize % PADS;
-        let (name, kind) = KITS[self.kit.unwrap_or(0)].pads[pad];
-        let tones = f.look.family[family(kind)];
-        let title = r.with_max_y(r.top() + 34.0);
-        let second = shared && self.second;
+        let name = KITS[self.kit.unwrap_or(0)].pads[pad].0;
 
         // Put back what was turned.
-        let touched = !second && params.touched(pad);
+        let touched = page == Page::Pots && params.touched(pad) && s.reset.width() > 0.0;
         let b = &mut self.buttons[RESET];
         b.on.to = f32::from(u8::from(touched));
         let there = b.on.x.clamp(0.0, 1.0);
         if there > 0.02 || touched {
-            let w = 64.0 * there.max(0.3);
-            let place = Rect::from_min_max(pos2(title.right() - w, title.top() + 1.0), title.right_bottom() - vec2(0.0, 1.0));
-            if self.button(f, place, RESET, touched, &Mark::Text(if there > 0.7 { "Reset" } else { "" })).clicked() {
-                Self::clear(f.ctx, pad);
+            let r = Rect::from_min_max(pos2(s.reset.right() - s.reset.width() * there.max(0.25), s.reset.top()), s.reset.max);
+            if self.button(f, r, RESET, touched, &Mark::Text(if there > 0.7 { "Reset" } else { "" })).clicked() {
+                for (knob, _, neutral) in RACK {
+                    let id = IDS[pad][knob];
+                    if (f.ctx.get_param(id) - neutral).abs() > 1e-4 {
+                        f.ctx.automate(id, f64::from(neutral));
+                    }
+                }
             }
         }
-        if shared {
-            let place = title.with_max_x(title.right() - 72.0 * there);
-            if let Some(k) = self.pair(f, place, TABS, Some(usize::from(second)), [Mark::Text(name), Mark::Text("Groove")]) {
-                self.second = k == 1;
-                f.moving = true;
+        let title = s.title.with_max_x(s.title.right() - (s.reset.width() + 8.0) * there);
+        if plan.rail.is_none() {
+            let row = Rect::from_center_size(title.center(), vec2(title.width(), title.height().min(34.0)));
+            let (a, b) = (wide(f.ui.painter(), name, &text(14.0)), wide(f.ui.painter(), "Groove", &text(14.0)));
+            let split = row.left() + a + 0.5 * (row.width() - 5.0 - a - b);
+            for (k, (r, s)) in [(row.with_max_x(split), name), (row.with_min_x(split + 5.0), "Groove")].into_iter().enumerate() {
+                if self.button(f, r, TABS + k, self.second == (k == 1), &Mark::Text(s)).clicked() {
+                    self.second = k == 1;
+                    f.moving = true;
+                }
             }
         } else {
-            let dot = pos2(title.left() + 15.0, title.center().y);
-            let turn = 0.35 * self.pads[pad].turn.x;
-            p.add(self.forms.fill(kind, self.pads[pad].shape.x.clamp(-0.3, 1.2), Place { at: dot, radius: 14.0, turn }, f.px, tones.lit));
-            let size = fit(&p, name, &display(24.0), title.width() - 40.0 - 76.0 * there);
-            p.text(pos2(title.left() + 40.0, title.center().y), Align2::LEFT_CENTER, name, display(size), f.look.ink);
+            let p = f.ui.painter();
+            let size = fit(p, name, &display((25.0 * plan.u).clamp(19.0, 34.0)), title.width());
+            p.text(title.left_center(), Align2::LEFT_CENTER, name, display(size), f.look.print);
         }
-
-        // Six rows, or three of two where they would be too low.
-        let body = r.with_min_y(title.bottom() + 8.0);
-        let rows = if body.height() < 6.0 * 34.0 { 3 } else { 6 };
-        let tall = (body.height() / if second && rows == 6 { 5.0 } else { rows as f32 }).min(80.0);
-        let wide = if rows == 3 { 0.5 * (body.width() - 10.0) } else { body.width() };
-        let cell = |k: usize| {
-            let (col, row) = if rows == 3 { (k % 2, k / 2) } else { (0, k) };
-            Rect::from_min_size(body.min + vec2(col as f32 * (wide + 10.0), row as f32 * tall), vec2(wide, 0.84 * tall))
-        };
-        if second {
-            self.slider(f, cell(0), KNOBS);
-            self.eighths(f, cell(1));
-            self.slider(f, cell(2), KNOBS + 1);
-            self.slider(f, cell(3), KNOBS + 2);
-            self.keys(f, cell(4).with_max_x(body.right()));
-        } else {
-            for k in 0..KNOBS {
-                self.slider(f, cell(k), k);
-            }
+        let ink = f.look.print;
+        if page == Page::Groove {
+            return self.groove(f, plan, ink);
+        }
+        for (k, seat) in plan.pots.iter().enumerate() {
+            self.pot(f, seat, k, ink);
         }
     }
 
-    /// Every kit, by the hour, each in its own colour.
-    fn kits(&mut self, f: &mut Frame, r: Rect) {
-        let day = self.day.x;
-        let (current, dt, look) = (self.kit.unwrap_or(0), f.dt, f.look);
-        let mut picked = None;
-        let mut moving = false;
-        let buttons = &mut self.buttons;
+    /// What belongs to the whole instrument.
+    fn groove(&mut self, f: &mut Frame, plan: &Plan, ink: Color32) {
+        for (k, seat) in plan.groove.iter().enumerate() {
+            self.pot(f, seat, KNOBS + k, ink);
+        }
+        for (k, r) in plan.slides.iter().enumerate() {
+            self.switch(f, *r, k, ink);
+        }
+    }
+
+    /// Everybody in town: the kits as chips on their district's board, the
+    /// presets on tape.
+    fn directory(&mut self, f: &mut Frame, plan: &Plan) {
+        let r = plan.sheet.all.with_max_y(plan.rail.map_or(plan.all.bottom(), |b| b.top()) - 6.0);
+        let current = self.kit.unwrap_or(0);
+        let chosen = presets::current(f.ctx.params()).map(|p| p.name);
+        let light = self.light.x;
         // It opens where the current kit is.
         let opening = self.list.x < 1.0;
+        let mut picked: Option<(usize, Option<&Preset>)> = None;
         f.ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.set_width(r.width());
                 let p = ui.painter().clone();
                 let start = ui.max_rect().min;
+                let (inside, font) = (11.0, text(13.5));
+                let (high, step) = (24.0, 35.0);
                 let mut y = start.y;
-                for (hour, title, note) in HOURS {
-                    let t = p.text(pos2(start.x, y), Align2::LEFT_TOP, title, display(18.0), look.ink);
-                    p.text(t.right_bottom() + vec2(8.0, -1.5), Align2::LEFT_BOTTOM, note, text(12.5), look.soft);
-                    y = t.bottom() + 6.0;
-                    let mut x = start.x;
-                    for (k, kit) in KITS.iter().enumerate().filter(|(_, kit)| kit.hour == hour) {
-                        let w = p.layout_no_wrap(kit.name.to_owned(), text(13.5), look.ink).size().x + 24.0;
-                        if x + w > start.x + r.width() + 1.0 {
-                            (x, y) = (start.x, y + 35.0);
+                for (district, title, about, _) in DISTRICTS {
+                    let kits = || KITS.iter().enumerate().filter(move |(_, k)| k.district == district);
+                    let look = Look::new(kits().next().map_or(0, |k| k.0), light);
+                    // First where everything goes, then the board under it.
+                    let mut places = Vec::new();
+                    let (mut x, top) = (start.x + inside, y + 32.0);
+                    y = top;
+                    let mut seat = |name: &str, new_line: bool, y: &mut f32| {
+                        let w = wide(&p, name, &font) + 25.0;
+                        if new_line || x + w > start.x + r.width() - inside {
+                            (x, *y) = (start.x + inside, *y + step);
                         }
-                        let chip = Rect::from_min_size(pos2(x, y), vec2(w, 30.0));
-                        if opening && k == current {
-                            ui.scroll_to_rect(chip.expand(24.0), None);
+                        x += w + 8.0;
+                        Rect::from_min_size(pos2(x - w - 8.0, *y), vec2(w, high))
+                    };
+                    for (k, kit) in kits() {
+                        places.push((seat(kit.name, false, &mut y), k, None));
+                    }
+                    for (i, q) in PRESETS.iter().filter(|q| KITS[q.kit()].district == district).enumerate() {
+                        places.push((seat(q.name, i == 0, &mut y), q.kit(), Some(q)));
+                    }
+                    let end = y + high + inside;
+                    let mut out = Vec::new();
+                    board::offcut(&mut out, Rect::from_min_max(pos2(start.x, top - 32.0), pos2(start.x + r.width(), end)), &look);
+                    p.extend(out);
+                    let t = p.text(pos2(start.x + inside, top - 24.0), Align2::LEFT_TOP, title, display(15.5), look.print);
+                    let size = fit(&p, about, &text(12.0), start.x + r.width() - inside - t.right() - 8.0);
+                    p.text(t.right_bottom() + vec2(8.0, -0.8), Align2::LEFT_BOTTOM, about, text(size), look.soft);
+                    for (place, k, preset) in places {
+                        let on = k == current && preset.map(|q| q.name) == chosen;
+                        if opening && on {
+                            ui.scroll_to_rect(place.expand(46.0), None);
                         }
-                        x += w + 6.0;
-                        let resp = ui.interact(chip, Id::new(("kit", k)), Sense::click());
-                        let b = &mut buttons[CHIPS + k];
-                        b.press.to = f32::from(u8::from(resp.is_pointer_button_down_on()));
-                        b.on.to = f32::from(u8::from(k == current));
-                        moving |= b.press.step(dt, &QUICK) | b.on.step(dt, &LIVELY);
-                        let t = Tones::new(kit.hue, day);
-                        let on = b.on.x.clamp(0.0, 1.0);
-                        let fill = mix(t.rest, t.lit, on);
-                        let ink = colour::on(fill, &t);
-                        let fill = mix(fill, ink, if resp.hovered() { 0.10 } else { 0.0 });
-                        p.rect_filled(chip.expand2(vec2(2.0 * b.press.x, 0.0)), round(9.0 + 7.0 * on - 4.0 * b.press.x), fill);
-                        p.text(chip.center(), Align2::CENTER_CENTER, kit.name, text(13.5), ink);
+                        let resp = ui.interact(place.expand(3.0), Id::new(("place", k, preset.map(|q| q.name))), Sense::click());
+                        let name = preset.map_or(KITS[k].name, |q| q.name);
+                        let mut out = Vec::new();
+                        let fill = if preset.is_some() { look.tape } else { look.epoxy };
+                        let fill = mix(fill, Color32::WHITE, if resp.is_pointer_button_down_on() { 0.22 } else if resp.hovered() { 0.12 } else { 0.0 });
+                        if preset.is_some() { parts::tape(&mut out, place, fill) } else { parts::chip(&mut out, place, fill, &look) }
+                        parts::led(&mut out, pos2(place.right() - 8.0, place.top() + 7.5), 2.4, look.lamp, f32::from(u8::from(on)));
+                        p.extend(out);
+                        let ink = if on || preset.is_some() { PRESSED } else { ON_EPOXY };
+                        p.text(pos2(place.left() + 9.0, place.center().y), Align2::LEFT_CENTER, name, font.clone(), ink);
                         if resp.clicked() {
-                            picked = Some(k);
+                            picked = Some((k, preset));
                         }
                     }
-                    y += 30.0 + 9.0;
+                    y = end + 9.0;
                 }
-                ui.allocate_space(vec2(r.width(), y - 9.0 - start.y));
+                ui.allocate_space(vec2(r.width(), y - start.y));
             });
         });
-        f.moving |= moving;
-        if let Some(k) = picked {
-            Self::pick(f.ctx, k);
+        if let Some((k, preset)) = picked {
+            Self::load(f.ctx, k, preset);
             f.moving = true;
         }
     }
 
-    /// What belongs to the whole instrument, on one line.
-    fn bar(&mut self, f: &mut Frame, r: Rect) {
-        f.ui.painter().rect_filled(r, round(0.5 * r.height()), f.look.panel);
-        let r = r.shrink2(vec2(0.2 * r.height(), 0.14 * r.height()));
-        let (grid, keys, gap) = (76.0, (0.23 * r.width()).clamp(150.0, 200.0), 8.0);
-        let slider = (r.width() - grid - keys - 4.0 * gap) / 3.0;
-        let mut x = r.left();
-        let mut next = |w: f32| {
-            let place = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
-            x += w + gap;
-            place
-        };
-        self.slider(f, next(slider), KNOBS);
-        self.eighths(f, next(grid));
-        self.slider(f, next(slider), KNOBS + 1);
-        self.slider(f, next(slider), KNOBS + 2);
-        self.keys(f, next(keys));
-    }
-
-    /// Which steps the swing moves.
-    fn eighths(&mut self, f: &mut Frame, r: Rect) {
-        self.choice(f, r, GRID, P::Eighths, ["1/16", "1/8"]);
-    }
-
-    /// Which notes play the pads.
-    fn keys(&mut self, f: &mut Frame, r: Rect) {
-        self.choice(f, r, KEYS, P::White, ["Drum map", "White keys"]);
-    }
-
-    fn choice(&mut self, f: &mut Frame, r: Rect, slot: usize, id: P, names: [&str; 2]) {
-        let on = usize::from(f.ctx.get_param(id) > 0.5);
-        if let Some(k) = self.pair(f, r, slot, Some(on), names.map(Mark::Text)).filter(|&k| k != on) {
-            f.ctx.automate(id, k as f64);
-        }
-    }
-
-    /// Two buttons side by side; the one under the finger takes room from the other.
-    fn pair(&mut self, f: &mut Frame, r: Rect, slot: usize, on: Option<usize>, marks: [Mark; 2]) -> Option<usize> {
-        let lean = 6.0 * (self.buttons[slot].press.x - self.buttons[slot + 1].press.x);
-        // Words get the room they need.
-        let p = f.ui.painter();
-        let [a, b] = [&marks[0], &marks[1]].map(|m| if let Mark::Text(s) = m { p.layout_no_wrap((*s).to_owned(), text(13.5), Color32::WHITE).size().x } else { 20.0 });
-        let spare = (r.width() - 4.0 - a - b) * 0.5;
-        let split = r.left() + a + spare + lean;
-        let places = [r.with_max_x(split), r.with_min_x(split + 4.0)];
-        let mut hit = None;
-        for (k, m) in marks.iter().enumerate() {
-            if self.button(f, places[k], slot + k, on == Some(k), m).clicked() {
-                hit = Some(k);
-            }
-        }
-        hit
-    }
-
-    /// A button: squarish at rest, round when on, sharper under a finger.
+    /// A small key: down while pressed, half down while on.
     fn button(&mut self, f: &mut Frame, r: Rect, slot: usize, on: bool, mark: &Mark) -> Response {
         let resp = f.ui.interact(r, Id::new(("button", slot)), Sense::click());
         let b = &mut self.buttons[slot];
         b.press.to = f32::from(u8::from(resp.is_pointer_button_down_on()));
         b.on.to = f32::from(u8::from(on));
-        f.moving |= b.press.step(f.dt, &QUICK) | b.on.step(f.dt, &LIVELY);
-        let t = &f.look.main;
-        let lit = b.on.x.clamp(0.0, 1.0);
-        let ink = mix(f.look.ink, t.on_lit, lit);
-        let fill = mix(mix(f.look.raised, t.lit, lit), ink, if resp.hovered() { 0.08 } else { 0.0 });
-        let h = 0.5 * r.height();
-        let p = f.ui.painter();
-        p.rect_filled(r, round((0.34 + 0.66 * lit) * h * (1.0 - 0.55 * b.press.x)), fill);
+        f.moving |= b.press.step(f.dt, &QUICK) | b.on.step(f.dt, &QUICK);
+        let (g, h) = (&f.look.grey, r.height());
+        // The page that is open has its key down; "Reset" is only there or not.
+        let depth = b.press.x.max(if slot == RESET { 0.0 } else { 0.55 * b.on.x });
+        let mut face = if slot == TABS || slot == TABS + 1 { mix(mix(g.face, g.side, 0.30), g.face, b.on.x) } else { g.face };
+        if resp.hovered() {
+            face = mix(face, Color32::WHITE, 0.14);
+        }
+        let mut out = Vec::with_capacity(8);
+        let face = parts::key(&mut out, r.shrink(1.0), depth, (0.13 * h).clamp(3.0, 7.0), (0.10 * h).clamp(2.5, 6.0), &Key { face, ..*g });
+        let p = f.ui.painter().clone();
+        p.extend(out);
+        let c = face.center();
         match mark {
             Mark::Text(s) => {
-                let size = fit(p, s, &text(13.5), r.width() - 10.0);
-                p.text(r.center(), Align2::CENTER_CENTER, s, text(size), ink);
+                let size = fit(&p, s, &text((0.42 * h).clamp(12.5, 15.0)), r.width() - 10.0);
+                p.text(c, Align2::CENTER_CENTER, s, text(size), g.ink);
             }
-            Mark::Before => chevron(p, r.center(), -Vec2::X, 6.0, ink),
-            Mark::Next => chevron(p, r.center(), Vec2::X, 6.0, ink),
+            Mark::Before => chevron(&p, c, -Vec2::X, 0.15 * h, g.ink),
+            Mark::Next => chevron(&p, c, Vec2::X, 0.15 * h, g.ink),
+            // Off, the lamp is a moon; on, its shadow leaves and rays come out.
+            Mark::Lamp => {
+                let (u, d) = (0.023 * h, self.light.x);
+                p.circle_filled(c, (10.5 - 3.8 * d) * u, g.ink);
+                p.circle_filled(c + vec2(5.0 + 14.0 * d, -3.8 - 11.0 * d) * u, 9.0 * u * (1.0 - d), g.face);
+                for k in 0..8 {
+                    let way = Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_4 + 0.8 * d);
+                    p.line_segment([c + 9.6 * u * d * way, c + 13.4 * u * d * way], Stroke::new(2.4 * u * d, g.ink));
+                }
+            }
         }
         resp
     }
 
-    /// A slider with its name and value inside. Slots 0..6 are the chosen
-    /// pad's, then the instrument's.
-    fn slider(&mut self, f: &mut Frame, r: Rect, slot: usize) {
+    /// A slide switch between its two names; a name goes to its own side.
+    fn switch(&mut self, f: &mut Frame, r: Rect, k: usize, ink: Color32) {
+        let (id, names) = SWITCHES[k];
+        let on = f.ctx.get_param(id) > 0.5;
+        let resp = f.ui.interact(r, Id::new(("switch", k)), Sense::click());
+        let p = f.ui.painter().clone();
+        let h = (0.52 * r.height()).clamp(16.0, 23.0);
+        let body = vec2(1.9 * h, h);
+        let size = (0.34 * r.height()).clamp(12.0, 15.0);
+        let room = r.width() - body.x - 20.0;
+        let both = wide(&p, names[0], &text(size)) + wide(&p, names[1], &text(size));
+        let size = size * (room / both).clamp(0.5, 1.0);
+        let [a, b] = names.map(|n| wide(&p, n, &text(size)));
+        let left = r.center().x - 0.5 * (a + b + body.x + 14.0);
+        let place = Rect::from_min_size(pos2(left + a + 7.0, r.center().y - 0.5 * h), body);
+        if resp.clicked() {
+            let to = resp.interact_pointer_pos().map_or(!on, |to| if to.x < place.left() { false } else if to.x > place.right() { true } else { !on });
+            if to != on {
+                f.ctx.automate(id, f64::from(u8::from(to)));
+                f.moving = true;
+            }
+        }
+        f.put(|o| parts::slide(o, place, self.slides[k].x, &f.look));
+        let ground = if ink == f.look.print { f.look.lacquer } else { f.look.rail };
+        for (n, x, lit) in [(names[0], left, !on), (names[1], place.right() + 7.0, on)] {
+            p.text(pos2(x, r.center().y), Align2::LEFT_CENTER, n, text(size), if lit { ink } else { mix(ink, ground, 0.34) });
+        }
+    }
+
+    /// A pot with its name and value. Slots 0..6 are the chosen pad's, then
+    /// the instrument's.
+    fn pot(&mut self, f: &mut Frame, s: &Seat, slot: usize, ink: Color32) {
         let ctx = f.ctx;
-        let params = ctx.params();
-        let pad = params.pad.load() as usize % PADS;
-        let (id, name, neutral) = if slot < KNOBS {
+        let pad = ctx.params().pad.load() as usize % PADS;
+        let ((id, name, neutral), lit) = if slot < KNOBS {
             let (knob, name, neutral) = RACK[slot];
-            (IDS[pad][knob], name, neutral)
+            ((IDS[pad][knob], name, neutral), f.look.keys[family(KITS[self.kit.unwrap_or(0)].pads[pad].1)].lit)
         } else {
-            ALL[slot - KNOBS]
+            (ALL[slot - KNOBS], f.look.neon)
         };
-        let tones = if slot < KNOBS { f.look.family[family(KITS[self.kit.unwrap_or(0)].pads[pad].1)] } else { f.look.main };
-        let resp = f.ui.interact(r.expand2(vec2(3.0, 3.0)), Id::new(("slider", slot)), Sense::click_and_drag());
+        let resp = f.ui.interact(s.hit, Id::new(("pot", slot)), Sense::click_and_drag());
         let now = ctx.get_param(id);
-        // The handle moves between these.
-        let (x0, x1) = (r.left() + 5.0, r.right() - 5.0);
         let down = resp.is_pointer_button_down_on();
-        if down && self.held != Some(slot) {
-            self.held = Some(slot);
+        if down && self.held.is_none_or(|h| h.0 != slot) {
+            self.held = Some((slot, now));
             ctx.begin_edit(id);
         }
         let mut set = now;
-        if let Some(to) = resp.interact_pointer_pos().filter(|_| down) {
-            if f.ui.input(|i| i.modifiers.shift) {
-                set = (now + 0.1 * f.ui.input(|i| i.pointer.delta().x) / (x1 - x0)).clamp(0.0, 1.0);
-            } else {
-                set = ((to.x - x0) / (x1 - x0)).clamp(0.0, 1.0);
-                // The neutral place holds on a little.
-                if (set - neutral).abs() * (x1 - x0) < 5.0 {
-                    set = neutral;
-                }
-            }
-            if (set - now).abs() > 1e-6 {
+        if let Some((_, raw)) = self.held.as_mut().filter(|h| down && h.0 == slot) {
+            let (way, fine) = f.ui.input(|i| (i.pointer.delta(), i.modifiers.shift));
+            *raw = (*raw + (way.x - way.y) / if fine { 10.0 * TURN } else { TURN }).clamp(0.0, 1.0);
+            // The neutral place holds on a little.
+            set = if !fine && (*raw - neutral).abs() < 0.018 { neutral } else { *raw };
+            if (set - now).abs() > 1e-6 && way != Vec2::ZERO {
                 ctx.set_param(id, f64::from(set));
+            } else {
+                set = now;
             }
         }
-        if !down && self.held == Some(slot) {
+        if !down && self.held.is_some_and(|h| h.0 == slot) {
             self.held = None;
             ctx.end_edit(id);
         }
         if resp.double_clicked() {
             set = neutral;
+            self.held = None;
             ctx.automate(id, f64::from(neutral));
         }
         if resp.hovered() {
@@ -704,70 +745,59 @@ impl Face {
             }
         }
 
-        // Pads and kits change under the sliders: the handles glide there.
-        let s = &mut self.shown[slot];
-        s.to = set;
-        if down || s.x == 0.0 {
-            *s = Spring::at(set);
+        // Pads and kits change under the pots: they turn there by themselves.
+        let v = &mut self.shown[slot];
+        v.to = set;
+        if down || v.x == 0.0 {
+            *v = Spring::at(set);
         }
         self.grip[slot].to = f32::from(u8::from(down));
-        f.moving |= s.step(f.dt, &QUICK) | self.grip[slot].step(f.dt, &QUICK);
-        let (at, grip) = (x0 + s.x.clamp(0.0, 1.0) * (x1 - x0), self.grip[slot].x.clamp(0.0, 1.0));
+        f.moving |= v.step(f.dt, &QUICK) | self.grip[slot].step(f.dt, &QUICK);
+        let (v, grip) = (self.shown[slot].x.clamp(0.0, 1.0), self.grip[slot].x.clamp(0.0, 1.0));
+        f.put(|o| parts::wiper(o, s.at, s.r, parts::Turned { v, neutral, lit, grip }, &f.look));
 
-        let base = f.look.raised;
-        let quiet = if resp.hovered() { mix(base, f.look.ink, 0.05) } else { base };
-        let track = r.shrink2(vec2(0.0, 0.06 * r.height()));
-        let (outer, inner) = (round((0.40 * track.height()).min(16.0)), 3u8);
-        let gap = 6.5 - 1.5 * grip;
-        let from = x0 + neutral * (x1 - x0);
-        let centred = neutral > 0.0 && neutral < 1.0 && (neutral - 0.5).abs() < 1e-3;
-        // Left of the handle, right of it; on a centred slider the lit part
-        // runs from the middle to the handle.
-        let left = track.with_max_x((at - gap).max(track.left()));
-        let right = track.with_min_x((at + gap).min(track.right()));
-        let lit = if centred { Rect::from_x_y_ranges(from.min(at + gap)..=from.max(at - gap), track.y_range()) } else { left };
-        let p = f.ui.painter().clone();
-        let part = |r: Rect, colour: Color32| {
-            if r.width() > 1.0 {
-                let c = CornerRadius { nw: if r.left() <= track.left() + 0.5 { outer.nw } else { inner }, ne: if r.right() >= track.right() - 0.5 { outer.ne } else { inner }, ..CornerRadius::ZERO };
-                p.rect_filled(r, CornerRadius { sw: c.nw, se: c.ne, ..c }, colour);
+        let p = f.ui.painter();
+        let (value, busy) = (ctx.format_param(id), down || (set - neutral).abs() > 1e-3);
+        let ground = if ink == f.look.print { f.look.lacquer } else { f.look.rail };
+        let soft = mix(ink, ground, if busy { 0.0 } else { 0.22 });
+        let size = letters(s.r);
+        match s.label {
+            Label::Below(lines) => {
+                let top = s.at.y + 1.16 * s.r + 4.0;
+                let put = |s_: &str, line: usize, colour: Color32| {
+                    let size = fit(p, s_, &text(size), s.hit.width() - 4.0);
+                    p.text(pos2(s.at.x, top + (line as f32 + 0.5) * 1.18 * size), Align2::CENTER_CENTER, s_, text(size), colour);
+                };
+                if lines == 2 {
+                    put(name, 0, ink);
+                    put(&value, 1, soft);
+                } else {
+                    let [a, b] = [name, &value].map(|s_| wide(p, s_, &text(size)));
+                    let gap = 0.45 * size;
+                    if a + gap + b < s.hit.width() - 4.0 {
+                        let (x, y) = (s.at.x - 0.5 * (a + gap + b), top + 0.59 * size);
+                        p.text(pos2(x, y), Align2::LEFT_CENTER, name, text(size), ink);
+                        p.text(pos2(x + a + gap, y), Align2::LEFT_CENTER, &value, text(size), soft);
+                    } else {
+                        // Where only one of them fits, the name gives way to
+                        // a value that is not the neutral one.
+                        put(if busy { &value } else { name }, 0, ink);
+                    }
+                }
             }
-        };
-        part(left, if centred { quiet } else { tones.lit });
-        part(right, quiet);
-        if centred && lit.width() > 1.0 {
-            part(lit, tones.lit);
-        }
-        p.rect_filled(Rect::from_center_size(pos2(at, r.center().y), vec2(4.0 - 1.4 * grip, r.height())), 2, tones.lit);
-
-        // Name and value, dark on the lit part and light beside it. Each has
-        // its own end, moves to the other side of the handle when that comes
-        // too close, and shrinks if it must. Where only one of them fits, the
-        // name gives way to a value that is not the neutral one.
-        let (value, size, pad) = (ctx.format_param(id), (0.36 * r.height()).clamp(12.0, 17.0), 12.0);
-        let seat = |s: &str, first: bool| {
-            let w = p.layout_no_wrap(s.to_owned(), text(size), Color32::WHITE).size().x + 1.25 * pad;
-            let (own, other) = if first { (left, right) } else { (right, left) };
-            let there = if own.width() >= w || own.width() >= other.width() { own } else { other };
-            let edge = if there == own { pad } else { 0.75 * pad };
-            let (x, align) = if first { (there.left() + edge, Align2::LEFT_CENTER) } else { (there.right() - edge, Align2::RIGHT_CENTER) };
-            (pos2(x, r.center().y), align, size * (there.width() / w).min(1.0), there == left, w)
-        };
-        let (a, b) = (seat(name, true), seat(&value, false));
-        let both = a.2 == size && b.2 == size && (a.3 != b.3 || a.4 + b.4 < if a.3 { left.width() } else { right.width() });
-        let busy = down || (set - neutral).abs() > 1e-3;
-        for (s, seat, shown) in [(name, a, both || !busy), (&value, b, both || busy)] {
-            if shown {
-                let font = text(seat.2);
-                let place = p.text(seat.0, seat.1, s, font.clone(), f.look.ink);
-                if place.intersects(lit) {
-                    p.with_clip_rect(lit).text(seat.0, seat.1, s, font, tones.on_lit);
+            Label::Beside => {
+                let x = s.at.x + 1.34 * s.r;
+                let room = s.hit.right() - x - 2.0;
+                let size = (0.52 * s.r + 3.0).clamp(11.5, 16.0);
+                for (s_, up, colour) in [(name, -0.56, ink), (value.as_str(), 0.60, soft)] {
+                    p.text(pos2(x, s.at.y + up * 1.1 * size), Align2::LEFT_CENTER, s_, text(fit(p, s_, &text(size), room)), colour);
                 }
             }
         }
     }
 }
 
+/// Families of drums: skins, metal, toms and hand drums, small things.
 fn family(kind: Kind) -> usize {
     match kind {
         Kind::Kick | Kind::Snare | Kind::Rim | Kind::Clap => 0,
@@ -784,13 +814,14 @@ fn note_name(n: u8) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::plan::tests::ROOMS;
     use super::*;
     use std::time::Duration;
     use truce_core::editor::{ClosureBridge, PluginContext as Context};
 
     /// The panel with a mouse and a clock, and nobody in front of it.
     struct Bench {
-        params: Arc<DreamerParams>,
+        params: Arc<TownParams>,
         ctx: Ctx,
         egui: egui::Context,
         face: Face,
@@ -802,7 +833,7 @@ mod tests {
 
     impl Bench {
         fn new(w: f32, h: f32) -> Self {
-            let params = Arc::new(DreamerParams::new());
+            let params = Arc::new(TownParams::new());
             let (set, get, plain, words) = (params.clone(), params.clone(), params.clone(), params.clone());
             let ctx = Context::from_closures(
                 ClosureBridge {
@@ -852,7 +883,7 @@ mod tests {
         }
 
         fn plan(&self) -> Plan {
-            plan(Rect::from_min_size(Pos2::ZERO, self.size))
+            Plan::new(Rect::from_min_size(Pos2::ZERO, self.size))
         }
 
         fn png(&mut self, path: &std::path::Path) {
@@ -864,138 +895,183 @@ mod tests {
         }
     }
 
-    /// Where pad `k` is.
-    fn pad(p: &Plan, k: usize) -> Pos2 {
-        let cell = p.grid.width() / 4.0;
-        pos2(p.grid.left() + (0.5 + (k % 4) as f32) * cell, p.grid.bottom() - (0.5 + (k / 4) as f32) * cell)
-    }
-
-    const ROOMS: [(f32, f32); 9] = [(840.0, 620.0), (320.0, 480.0), (320.0, 640.0), (390.0, 760.0), (430.0, 860.0), (600.0, 480.0), (768.0, 1024.0), (1280.0, 800.0), (2400.0, 700.0)];
-
-    #[test]
-    fn everything_has_its_place_at_every_size() {
-        for (w, h) in ROOMS {
-            let all = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
-            let p = plan(all);
-            let parts: Vec<Rect> = [p.head, p.grid, p.sheet].into_iter().chain(p.bar).collect();
-            for (i, a) in parts.iter().enumerate() {
-                assert!(all.contains_rect(*a) && a.width() > 0.0 && a.height() > 0.0, "{w}x{h}: part {i} is {a:?}");
-                assert!(parts[..i].iter().all(|b| !a.shrink(1.0).intersects(*b)), "{w}x{h}: part {i} lies on another");
-            }
-            // A pad can be hit with a finger, and there is room for the sliders.
-            assert!(p.grid.width() / 4.0 >= 48.0, "{w}x{h}: pads of {}", p.grid.width() / 4.0);
-            assert!(p.sheet.height() >= 150.0, "{w}x{h}: sheet of {}", p.sheet.height());
-        }
-    }
-
     #[test]
     fn a_pad_is_chosen_and_struck_harder_in_the_middle() {
         for (w, h) in ROOMS {
             let mut b = Bench::new(w, h);
-            let plan = b.plan();
+            let keys = b.plan().keys;
             for k in 0..PADS {
-                b.click(pad(&plan, k));
+                b.click(cell(keys, k).center());
                 assert_eq!(b.params.pad.load(), k as u32);
                 assert_eq!(b.params.stage.knock.swap(0, Ordering::Relaxed), 1 << k, "{w}x{h}: pad {k}");
                 assert_eq!(b.params.stage.force.load(Ordering::Relaxed), 127);
             }
-            b.click(pad(&plan, 5) + vec2(0.4 * plan.grid.width() / 4.0, 0.0));
+            let c = cell(keys, 5);
+            b.click(c.center() + vec2(0.38 * c.width(), 0.0));
             let soft = b.params.stage.force.load(Ordering::Relaxed);
             assert!((30..100).contains(&soft), "{soft}");
         }
     }
 
-    /// The sliders set what they show, glide between pads, stop at neutral
-    /// and go back to it on a double click; "Reset" takes the pad's with it.
+    /// Every pot turns its own parameter and no other, wherever it stands:
+    /// up is more, and it goes home on a double click.
     #[test]
-    fn the_sliders_move_the_knobs() {
-        let mut b = Bench::new(840.0, 620.0);
-        let sheet = b.plan().sheet;
-        // The first row of the sheet is TUNE.
-        let y = (sheet.top() as i32..sheet.bottom() as i32).step_by(4).map(|y| y as f32).find(|&y| {
-            b.click(pos2(sheet.center().x + 60.0, y));
-            b.params.touched(0)
-        });
-        let y = y.expect("no slider in the sheet") + 8.0;
-        let tune = |b: &Bench| b.params.get_plain(IDS[0][TUNE].into()).unwrap();
-        assert!(tune(&b) > 1.0);
-        b.press(pos2(sheet.center().x, y), true);
-        b.frame(vec![egui::Event::PointerMoved(pos2(sheet.center().x - 100.0, y))]);
-        b.press(pos2(sheet.center().x - 100.0, y), false);
-        assert!(tune(&b) < -3.0, "{}", tune(&b));
-        b.wait(0.5);
-        for _ in 0..2 {
-            b.press(pos2(sheet.center().x + 80.0, y), true);
-            b.press(pos2(sheet.center().x + 80.0, y), false);
+    fn every_pot_turns_what_is_written_under_it() {
+        for (w, h) in ROOMS {
+            let mut b = Bench::new(w, h);
+            let plan = b.plan();
+            b.params.pad.store(6);
+            let mut seats: Vec<(Seat, P, f32, bool)> = plan.pots.iter().zip(RACK).map(|(s, (k, _, n))| (*s, IDS[6][k], n, false)).collect();
+            seats.extend(plan.groove.iter().zip(ALL).map(|(s, (id, _, n))| (*s, id, n, plan.rail.is_none())));
+            for (seat, id, neutral, second) in seats {
+                b.face.second = second;
+                b.wait(0.5);
+                let all = |b: &Bench| b.params.collect_values().1;
+                let before = all(&b);
+                let get = |b: &Bench| b.params.get_normalized(id.into()).unwrap() as f32;
+                assert!((get(&b) - neutral).abs() < 1e-3);
+                // From the middle down by a quarter turn and a little more.
+                let up = if neutral > 0.7 { 60.0 } else { -60.0 };
+                b.press(seat.at, true);
+                for k in 1..=6 {
+                    b.frame(vec![egui::Event::PointerMoved(seat.at + vec2(0.0, up * k as f32 / 6.0))]);
+                }
+                b.press(seat.at + vec2(0.0, up), false);
+                let moved = get(&b) - neutral;
+                assert!((moved + up / TURN).abs() < 0.03, "{w}x{h} {id:?}: {moved}");
+                assert_eq!(all(&b).iter().zip(&before).filter(|(a, b)| a != b).count(), 1, "{w}x{h} {id:?}");
+                b.wait(0.5);
+                for _ in 0..2 {
+                    b.press(seat.at, true);
+                    b.press(seat.at, false);
+                }
+                assert!((get(&b) - neutral).abs() < 1e-6, "{w}x{h} {id:?}");
+                b.wait(0.5);
+            }
         }
-        assert_eq!(tune(&b), 0.0);
-        b.params.set_plain(IDS[0][LEVEL].into(), -7.0);
-        b.wait(0.6);
-        b.click(pos2(sheet.right() - 50.0, sheet.top() + 32.0));
-        assert!(!b.params.touched(0));
     }
 
     #[test]
-    fn the_arrows_and_the_list_reach_every_kit() {
-        let mut b = Bench::new(840.0, 620.0);
-        let head = b.plan().head;
-        let (before, next) = (pos2(head.right() - 130.0, head.center().y), pos2(head.right() - 85.0, head.center().y));
-        b.params.set_plain(P::Swing.into(), 0.6);
-        for k in 1..=KITS.len() {
-            // What was turned belongs to the kit and leaves with it.
-            b.params.set_plain(IDS[3][DECAY].into(), 0.5);
-            b.click(next);
-            assert_eq!(b.params.kit_index(), k % KITS.len());
-            assert!((0..PADS).all(|p| !b.params.touched(p)));
-        }
-        b.click(before);
-        assert_eq!(b.params.kit_index(), KITS.len() - 1);
-        // What belongs to the instrument stays.
-        assert!((b.params.get_plain(P::Swing.into()).unwrap() - 0.6).abs() < 1e-3);
-
-        b.click(pos2(head.left() + 40.0, head.center().y));
-        assert!(b.params.stage.browsing.load(Ordering::Relaxed));
+    fn a_pot_holds_on_to_its_neutral_place_and_shift_is_fine() {
+        let mut b = Bench::new(960.0, 640.0);
+        let at = b.plan().pots[0].at;
+        let tune = |b: &Bench| b.params.get_plain(IDS[0][TUNE].into()).unwrap();
+        b.press(at, true);
+        b.frame(vec![egui::Event::PointerMoved(at - vec2(0.0, 3.0))]);
+        assert_eq!(tune(&b), 0.0);
+        b.frame(vec![egui::Event::PointerMoved(at - vec2(0.0, 40.0))]);
+        assert!(tune(&b) > 4.0, "{}", tune(&b));
+        b.press(at - vec2(0.0, 40.0), false);
         b.wait(0.5);
-        // It opens where the current kit is, the last. Every button of the
-        // list is somewhere: roll through it from the top and press.
-        let sheet = b.plan().sheet;
-        let roll = |b: &mut Bench, y: f32| {
-            b.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, y), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::default() }]);
+        let before = tune(&b);
+        b.press(at, true);
+        b.time += 1.0 / 60.0;
+        let shift = egui::Modifiers { shift: true, ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, b.size)), time: Some(b.time), focused: true, modifiers: shift, events: vec![egui::Event::PointerMoved(at - vec2(0.0, 40.0))], ..Default::default() };
+        let _ = b.egui.run_ui(input, |ui| b.face.ui(ui, &b.ctx));
+        let step = tune(&b) - before;
+        assert!((0.2..0.8).contains(&step), "{step}");
+    }
+
+    #[test]
+    fn reset_puts_the_pad_back_and_leaves_the_others() {
+        for (w, h) in ROOMS {
+            let mut b = Bench::new(w, h);
+            let reset = b.plan().sheet.reset;
+            if reset.width() < 1.0 {
+                continue;
+            }
+            b.params.set_plain(IDS[0][LEVEL].into(), -7.0);
+            b.params.set_plain(IDS[0][AIR].into(), 0.5);
+            b.params.set_plain(IDS[1][PAN].into(), 0.5);
+            b.wait(0.6);
+            b.click(reset.center());
+            assert!(!b.params.touched(0) && b.params.touched(1), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn the_arrows_walk_through_every_kit() {
+        for (w, h) in [ROOMS[0], (320.0, 480.0), (375.0, 812.0), (852.0, 393.0)] {
+            let mut b = Bench::new(w, h);
+            let [before, next] = b.plan().head.steps.map(|r| r.center());
+            b.params.set_plain(P::Swing.into(), 0.6);
+            for k in 1..=KITS.len() {
+                // What was turned belongs to the kit and leaves with it.
+                b.params.set_plain(IDS[3][DECAY].into(), 0.5);
+                b.click(next);
+                assert_eq!(b.params.kit_index(), k % KITS.len());
+                assert!((0..PADS).all(|p| !b.params.touched(p)));
+            }
+            b.click(before);
+            assert_eq!(b.params.kit_index(), KITS.len() - 1);
+            // What belongs to the instrument stays.
+            assert!((b.params.get_plain(P::Swing.into()).unwrap() - 0.6).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn the_directory_has_everybody_in_town() {
+        for (w, h) in [ROOMS[0], (320.0, 480.0), (820.0, 1180.0)] {
+            let mut b = Bench::new(w, h);
+            let plan = b.plan();
+            b.params.set_plain(P::Kit.into(), (KITS.len() - 1) as f64);
+            b.click(plan.head.tape.center());
+            assert!(b.params.stage.browsing.load(Ordering::Relaxed));
+            b.wait(0.5);
+            let sheet = plan.sheet.all;
+            let roll = |b: &mut Bench, y: f32| {
+                b.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, y), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::default() }]);
+                b.wait(0.3);
+            };
+            // It opened where the current kit is, the last: roll through it
+            // from the top and press everywhere.
+            b.frame(vec![egui::Event::PointerMoved(sheet.center())]);
+            roll(&mut b, 4000.0);
+            let (mut kits, mut presets) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+            for _ in 0..(1100.0 / sheet.height()) as usize + 8 {
+                for y in (sheet.top() as i32 + 12..sheet.bottom() as i32 - 12).step_by(16) {
+                    for x in (sheet.left() as i32 + 20..sheet.right() as i32 - 20).step_by(48) {
+                        b.press(pos2(x as f32, y as f32), true);
+                        b.press(pos2(x as f32, y as f32), false);
+                        match presets::current(&b.params) {
+                            Some(p) => presets.insert(p.name),
+                            None => kits.insert(KITS[b.params.kit_index()].name),
+                        };
+                    }
+                }
+                roll(&mut b, -0.45 * sheet.height());
+            }
+            assert_eq!((kits.len(), presets.len()), (KITS.len(), PRESETS.len()), "{w}x{h}");
+            b.click(plan.head.tape.center());
+            assert!(!b.params.stage.browsing.load(Ordering::Relaxed));
+        }
+    }
+
+    #[test]
+    fn the_lamp_and_the_switches() {
+        for (w, h) in ROOMS {
+            let mut b = Bench::new(w, h);
+            let plan = b.plan();
+            b.click(plan.head.lamp.center());
+            assert!(b.params.dark.load());
+            b.click(plan.head.lamp.center());
+            assert!(!b.params.dark.load());
+            b.face.second = plan.rail.is_none();
             b.wait(0.3);
-        };
-        b.frame(vec![egui::Event::PointerMoved(sheet.center())]);
-        roll(&mut b, 2000.0);
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..12 {
-            for y in (sheet.top() as i32 + 20..sheet.bottom() as i32 - 20).step_by(17) {
-                for x in (sheet.left() as i32 + 30..sheet.right() as i32 - 30).step_by(45) {
-                    b.press(pos2(x as f32, y as f32), true);
-                    b.press(pos2(x as f32, y as f32), false);
-                    seen.insert(b.params.kit_index());
+            for (r, (id, _)) in plan.slides.iter().zip(SWITCHES) {
+                let on = |b: &Bench| b.params.get_plain(id.into()).unwrap() > 0.5;
+                // A word goes to its own side, however often it is pressed.
+                for (share, to) in [(0.88, true), (0.88, true), (0.12, false), (0.12, false)] {
+                    b.click(pos2(r.left() + share * r.width(), r.center().y));
+                    assert_eq!(on(&b), to, "{w}x{h} {id:?}");
                 }
             }
-            roll(&mut b, -60.0);
         }
-        assert_eq!(seen.len(), KITS.len(), "{seen:?}");
-        b.click(pos2(head.left() + 40.0, head.center().y));
-        assert!(!b.params.stage.browsing.load(Ordering::Relaxed));
     }
 
-    #[test]
-    fn day_and_night_and_the_instruments_own_buttons() {
-        let mut b = Bench::new(840.0, 620.0);
-        let Plan { head, bar, .. } = b.plan();
-        b.click(pos2(head.right() - 20.0, head.center().y));
-        assert!(b.params.day.load());
-        let bar = bar.unwrap();
-        b.click(pos2(bar.right() - 40.0, bar.center().y));
-        assert!(b.params.white.value());
-        b.click(pos2(bar.right() - 150.0, bar.center().y));
-        assert!(!b.params.white.value());
-    }
-
-    /// Drawing costs nothing when nothing happens: every spring comes to
-    /// rest, and no other frame is asked for. A hit wakes the panel.
+    /// Drawing costs nothing when nothing happens: everything comes to rest,
+    /// and no other frame is asked for. A hit wakes the panel.
     #[test]
     fn the_panel_comes_to_rest_and_wakes_on_a_hit() {
         for (w, h) in ROOMS {
@@ -1009,6 +1085,8 @@ mod tests {
             b.wait(2.5);
             assert_eq!(b.next, Duration::MAX, "{w}x{h}");
             assert!(!b.egui.has_requested_repaint(), "{w}x{h}");
+            // The board of the old kit is not kept.
+            assert!(b.face.old.is_none() && b.face.pulses.is_empty());
             b.params.stage.note(3, 20);
             let t = std::time::Instant::now();
             while !b.egui.has_requested_repaint() {
@@ -1025,60 +1103,96 @@ mod tests {
     #[test]
     #[ignore = "a measurement"]
     fn frame_time() {
-        let mut b = Bench::new(840.0, 620.0);
-        let mut run = |name: &str, busy: bool| {
+        let mut b = Bench::new(960.0, 640.0);
+        let mut run = |name: &str, each: &dyn Fn(&TownParams, usize)| {
             let t = std::time::Instant::now();
-            let (mut n, mut triangles) = (0, 0);
-            while n < 600 {
-                if busy && n % 8 == 0 {
-                    b.params.stage.note(n / 8 % PADS, 110);
-                }
+            let mut triangles = 0;
+            for n in 0..600 {
+                each(&b.params, n);
                 b.time += 1.0 / 60.0;
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, b.size)), time: Some(b.time), focused: true, ..Default::default() };
                 let out = b.egui.run_ui(input, |ui| b.face.ui(ui, &b.ctx));
                 triangles = b.egui.tessellate(out.shapes, 2.0).iter().map(|c| if let egui::epaint::Primitive::Mesh(m) = &c.primitive { m.indices.len() / 3 } else { 0 }).sum::<usize>();
-                n += 1;
             }
-            println!("{name}: {:.0} microseconds a frame, {triangles} triangles", t.elapsed().as_secs_f64() / n as f64 * 1e6);
+            println!("{name}: {:.2} ms a frame, {triangles} triangles", t.elapsed().as_secs_f64() * 1000.0 / 600.0);
         };
-        run("at rest", false);
-        run("on a beat", true);
+        run("still", &|_, _| {});
+        run("playing", &|p, n| {
+            if n % 8 == 0 {
+                p.stage.note(n / 8 % PADS, 110);
+            }
+        });
+        run("a new kit every tenth of a second", &|p, n| {
+            if n % 6 == 0 {
+                p.set_plain(P::Kit.into(), (n / 6 % KITS.len()) as f64);
+            }
+        });
+        run("the lamp on and off", &|p, n| {
+            if n % 30 == 0 {
+                p.dark.store(!p.dark.load());
+            }
+        });
     }
 
-    /// `DREAMER_SHOTS=dir cargo test --release --lib every_size -- --ignored`
+    /// Pictures to look at: `DTOWN_SHOTS=dir cargo test --lib pictures -- --ignored`.
     #[test]
-    #[ignore]
-    fn every_size() {
-        let dir = std::path::PathBuf::from(std::env::var("DREAMER_SHOTS").unwrap_or_else(|_| "target/shots".into()));
+    #[ignore = "writes pictures"]
+    fn pictures() {
+        let dir = std::path::PathBuf::from(std::env::var("DTOWN_SHOTS").unwrap_or_else(|_| "target/shots".into()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (w, h) in [(840, 620), (320, 480), (390, 760), (430, 860), (600, 480), (768, 1024), (1280, 800), (1600, 700)] {
-            let mut b = Bench::new(w as f32, h as f32);
-            b.png(&dir.join(format!("{w}x{h}.png")));
-        }
-        // In the middle of a beat, another kit, by day.
-        let mut b = Bench::new(840.0, 620.0);
-        b.params.set_plain(P::Kit.into(), 18.0);
-        b.params.day.store(true);
-        b.params.pad.store(9);
-        b.params.set_plain(IDS[9][TUNE].into(), 3.5);
-        b.params.set_plain(IDS[9][DECAY].into(), -0.4);
-        b.params.set_plain(IDS[9][LEVEL].into(), 9.0);
-        b.wait(1.5);
-        for (pad, v) in [(0, 127), (4, 70), (9, 120), (15, 90)] {
-            b.params.stage.note(pad, v);
-            b.wait(0.034);
-        }
-        b.png(&dir.join("beat.png"));
-        for (w, h) in [(840, 620), (390, 760), (320, 480)] {
-            let mut b = Bench::new(w as f32, h as f32);
-            b.params.set_plain(P::Kit.into(), 16.0);
-            b.params.stage.browsing.store(true, Ordering::Relaxed);
-            b.wait(1.5);
-            b.png(&dir.join(format!("kits_{w}x{h}.png")));
-            b.params.stage.browsing.store(false, Ordering::Relaxed);
-            b.face.second = true;
+        let only = std::env::var("DTOWN_ONLY").unwrap_or_default();
+        let shot = |name: &str, (w, h): (f32, f32), set: &dyn Fn(&mut Bench)| {
+            if !only.is_empty() && !only.split(',').any(|o| name.starts_with(o)) {
+                return;
+            }
+            let mut b = Bench::new(w, h);
+            set(&mut b);
+            b.wait(0.1);
+            b.png(&dir.join(format!("{name}.png")));
+        };
+        // Mid-beat, a few things turned.
+        let playing = |b: &mut Bench| {
+            for (id, v) in [(IDS[0][TUNE], -2.5), (IDS[0][DECAY], 0.45), (IDS[0][TONE], 0.2), (P::Swing, 0.58)] {
+                b.params.set_plain(id.into(), v);
+            }
             b.wait(1.0);
-            b.png(&dir.join(format!("groove_{w}x{h}.png")));
+            for (k, v, t) in [(6usize, 90u8, 0.22), (4, 70, 0.2), (1, 118, 0.15), (4, 80, 0.12), (0, 127, 0.03)] {
+                b.params.stage.note(k, v);
+                b.wait(t);
+            }
+        };
+        shot("open", ROOMS[0], &|_| {});
+        shot("panel", ROOMS[0], &playing);
+        shot("dark", ROOMS[0], &|b| {
+            b.params.dark.store(true);
+            playing(b);
+        });
+        shot("list", ROOMS[0], &|b| {
+            b.params.stage.browsing.store(true, Ordering::Relaxed);
+            b.wait(1.0);
+        });
+        for (k, name) in [(6, "warehouse"), (10, "minneapolis"), (14, "memphis"), (18, "kingston"), (23, "newyork")] {
+            shot(name, ROOMS[0], &|b| {
+                b.params.set_plain(P::Kit.into(), k as f64);
+                b.params.pad.store(8);
+                b.wait(1.0);
+                b.params.stage.note(8, 110);
+                b.wait(0.25);
+                b.params.stage.note(5, 110);
+            });
+        }
+        for (w, h) in ROOMS {
+            shot(&format!("size_{w}x{h}"), (w, h), &playing);
+        }
+        for (w, h) in [(320.0, 480.0), (375.0, 812.0)] {
+            shot(&format!("groove_{w}x{h}"), (w, h), &|b| {
+                b.face.second = true;
+                b.wait(0.5);
+            });
+            shot(&format!("list_{w}x{h}"), (w, h), &|b| {
+                b.params.stage.browsing.store(true, Ordering::Relaxed);
+                b.wait(1.0);
+            });
         }
     }
 }
