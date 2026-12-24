@@ -7,31 +7,37 @@ pub const BANDS: usize = 24;
 /// SIMD-friendly group of bands or modes.
 pub const LANES: usize = 8;
 pub const GROUPS: usize = BANDS / LANES;
-const LOW_HZ: f32 = 90.0;
-const HIGH_HZ: f32 = 18_000.0;
+
+/// Where the bands are, Hz: evenly spaced on the ear's own scale.
+const CENTRE: [f32; BANDS] = [
+    90.00001, 151.32408, 224.44315, 311.62595, 415.5773, 539.52264, 687.3076, 863.51733, 1073.6189, 1324.1316,
+    1622.8274, 1978.9745, 2403.6228, 2909.947, 3513.656, 4233.4844, 5091.763, 6115.1216, 7335.3125, 8790.191,
+    10524.903, 12593.268, 15059.464, 18000.002,
+];
+/// How sharp each filter is: two of them in a row are one spacing wide.
+///
+/// These four are written out because every stroke needs them, and working
+/// them out took longer than the rest of it. The tests know the formulas.
+const SHARP: [f32; BANDS] = [
+    1.029454, 1.4516857, 1.8058063, 2.102803, 2.3518898, 2.5607965, 2.7360036, 2.8829477, 3.0061877, 3.1095479,
+    3.1962345, 3.2689373, 3.329913, 3.381052, 3.4239414, 3.4599125, 3.4900813, 3.515383, 3.5366035, 3.5544007,
+    3.569327, 3.581846, 3.5923448, 3.6011503,
+];
+/// The place of the lowest band on the ear's scale, and the way to the next, ERB.
+const LOWEST: f32 = 3.0825555;
+const SPACING: f32 = 1.634956;
 
 /// Position on the ear's own frequency scale (ERB rate, Glasberg & Moore 1990).
-pub fn erb_rate(hz: f32) -> f32 {
+fn erb_rate(hz: f32) -> f32 {
     21.4 * (0.004_37 * hz + 1.0).log10()
-}
-fn hz_at(rate: f32) -> f32 {
-    (10f32.powf(rate / 21.4) - 1.0) / 0.004_37
-}
-/// Width of the ear's filter at `hz`.
-fn erb(hz: f32) -> f32 {
-    24.7 * (0.004_37 * hz + 1.0)
-}
-/// Bands between neighbouring centres, in ERB.
-fn spacing() -> f32 {
-    (erb_rate(HIGH_HZ) - erb_rate(LOW_HZ)) / (BANDS - 1) as f32
 }
 /// Centre of band `b`, Hz.
 pub fn centre(b: usize) -> f32 {
-    hz_at(erb_rate(LOW_HZ) + b as f32 * spacing())
+    CENTRE[b]
 }
 /// Which band `hz` falls on, as a real number.
 pub fn position(hz: f32) -> f32 {
-    (erb_rate(hz) - erb_rate(LOW_HZ)) / spacing()
+    (erb_rate(hz) - LOWEST) / SPACING
 }
 
 /// White noise through twenty-four band-passes (two equal stages each).
@@ -58,19 +64,15 @@ impl Air {
     pub fn start(&mut self, seed: u32, rate: f32, fs: f32) {
         const EVEN: f32 = 1.732_050_8 / 2_147_483_648.0;
         self.z = [[[0.0; LANES]; 4]; GROUPS];
-        // Two stages of this width together are one spacing wide.
-        let widen = spacing() / (std::f32::consts::SQRT_2 - 1.0).sqrt();
         for b in 0..BANDS {
             let (g, l) = (b / LANES, b % LANES);
             self.dice[g][l] = seed.wrapping_mul(2_654_435_761).wrapping_add(b as u32 * 40_503 + 12_345) | 1;
-            let f = centre(b);
-            let w = TAU * f * rate / fs;
+            let w = TAU * CENTRE[b] * rate / fs;
             if w > 0.9 * PI {
                 (self.unit[g][l], self.a1[g][l], self.a2[g][l]) = (0.0, 0.0, 0.0);
                 continue;
             }
-            let q = (f / (widen * erb(f))).max(0.3);
-            let alpha = w.sin() / (2.0 * q);
+            let alpha = w.sin() / (2.0 * SHARP[b]);
             let k = 1.0 / (1.0 + alpha);
             self.unit[g][l] = EVEN * (alpha * k).powi(2);
             self.a1[g][l] = -2.0 * w.cos() * k;
@@ -199,8 +201,7 @@ impl Plate {
             d ^= d << 5;
             f64::from(d) / 4_294_967_296.0
         };
-        let at0 = f64::from(erb_rate(LOW_HZ));
-        let sp = f64::from(spacing());
+        let (at0, sp) = (f64::from(LOWEST), f64::from(SPACING));
         let hz_at = |e: f64| (10f64.powf(e / 21.4) - 1.0) / 0.004_37;
         let angle = |hz: f64| std::f64::consts::TAU * hz / f64::from(fs);
         let put = |w: &mut Wheels, l: usize, size: f64, angle: f64| {
@@ -305,11 +306,19 @@ pub const SILENT: Gains = [[0.0; LANES]; GROUPS];
 mod tests {
     use super::*;
 
+    /// From 90 Hz to 18 kHz, evenly on the ear's scale.
     #[test]
-    fn bands_cover_the_ear() {
-        assert!((centre(0) - 90.0).abs() < 0.1 && (centre(BANDS - 1) - 18_000.0).abs() < 20.0);
+    fn the_tables_are_what_the_formulas_say() {
+        let close = |a: f32, b: f32| assert!((a / b - 1.0).abs() < 2e-6, "{a} {b}");
+        close(LOWEST, erb_rate(90.0));
+        close(SPACING, (erb_rate(18_000.0) - erb_rate(90.0)) / (BANDS - 1) as f32);
         for b in 0..BANDS {
-            assert!((position(centre(b)) - b as f32).abs() < 1e-2);
+            let hz = (10f32.powf((LOWEST + b as f32 * SPACING) / 21.4) - 1.0) / 0.004_37;
+            // The ear's own filter is this wide, and the bands are SPACING of them apart.
+            let wide = 24.7 * (0.004_37 * hz + 1.0) * SPACING;
+            close(CENTRE[b], hz);
+            close(SHARP[b], hz / wide * (std::f32::consts::SQRT_2 - 1.0).sqrt());
+            assert!((position(hz) - b as f32).abs() < 1e-3);
         }
     }
 

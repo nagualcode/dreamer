@@ -6,9 +6,9 @@ Sixteen keys, twenty-eight kits and eighteen presets from six towns of the eight
 
 | You have | Take | Then |
 |---|---|---|
-| a Mac with Apple Silicon | `D-Town-macOS-arm64-@TAG@.zip` | unzip it and run `./install.sh` in a terminal. The plug-ins carry no Apple certificate; the installer tells macOS that you asked for them |
+| a Mac with Apple Silicon, macOS 11 or later | `D-Town-macOS-arm64-@TAG@.zip` | unzip it and run `./install.sh` in a terminal. The plug-ins carry no Apple certificate; the installer tells macOS that you asked for them |
 | Windows 10 or 11 | `D-Town-Windows-x86_64-@TAG@.zip` | `D-Town.vst3` goes to `C:\Program Files\Common Files\VST3`; `D-Town.clap` and the folder `D-Town.presets` go to `C:\Program Files\Common Files\CLAP` |
-| Linux on x86_64 | `D-Town-Linux-x86_64-@TAG@.tar.gz` | unpack it and run `./install.sh` |
+| Linux on x86_64, not older than Ubuntu 22.04 or Debian 12 | `D-Town-Linux-x86_64-@TAG@.tar.gz` | unpack it and run `./install.sh` |
 
 AU, VST3 and CLAP on the Mac, VST3 and CLAP elsewhere, and a standalone everywhere. `MANUAL.md` in the package has the rest.
 

@@ -10,9 +10,9 @@ Somebody has taken the lid off a drum machine and left it switched on. You may t
 
 | System | What to do |
 |---|---|
-| macOS (Apple Silicon) | Unzip, open a terminal in the folder, `./install.sh`. By hand: `D-Town.component`, `D-Town.vst3` and `D-Town.clap` go into `Components`, `VST3` and `CLAP` in `~/Library/Audio/Plug-Ins/`. If macOS objects to a stranger without papers: `xattr -cr ~/Library/Audio/Plug-Ins/Components/D-Town.component` |
-| Windows | `D-Town.vst3` goes to `C:\Program Files\Common Files\VST3`; `D-Town.clap` and the folder `D-Town.presets` go to `C:\Program Files\Common Files\CLAP`. The contents of `VST3 Presets` go to `Documents\VST3 Presets\Jardim Sonoro\D-Town` |
-| Linux | Unpack, `./install.sh`. By hand: `D-Town.vst3` goes to `~/.vst3`, `D-Town.clap` and `D-Town.presets` to `~/.clap` |
+| macOS 11 or later, Apple Silicon | Unzip, open a terminal in the folder, `./install.sh`. By hand: `D-Town.component`, `D-Town.vst3` and `D-Town.clap` go into `Components`, `VST3` and `CLAP` in `~/Library/Audio/Plug-Ins/`. If macOS objects to a stranger without papers: `xattr -cr ~/Library/Audio/Plug-Ins/Components/D-Town.component` |
+| Windows 10 or 11 | `D-Town.vst3` goes to `C:\Program Files\Common Files\VST3`; `D-Town.clap` and the folder `D-Town.presets` go to `C:\Program Files\Common Files\CLAP`. The contents of `VST3 Presets` go to `Documents\VST3 Presets\Jardim Sonoro\D-Town` |
+| Linux on x86_64, glibc 2.35 or later (Ubuntu 22.04, Debian 12 and what came after) | Unpack, `./install.sh`. By hand: `D-Town.vst3` goes to `~/.vst3`, `D-Town.clap` and `D-Town.presets` to `~/.clap` |
 
 It is an instrument: put it on a MIDI track. It answers on every MIDI channel.
 

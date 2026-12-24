@@ -8,7 +8,7 @@
 
 [![release](../../actions/workflows/release.yml/badge.svg)](../../actions/workflows/release.yml)
 
-AU · VST3 · CLAP · standalone. macOS (Apple Silicon), Windows and Linux (x86_64).
+AU · VST3 · CLAP · standalone. macOS 11 and later (Apple Silicon), Windows and Linux (x86_64, glibc 2.35).
 
 ![The panel](docs/panel.png)
 
@@ -51,40 +51,25 @@ If other projects on your machine are still on truce 6, give the newer tool a ho
 ## The system in one picture
 
 ```mermaid
-flowchart LR
-  midi([MIDI, transport]) --> process
+%%{init: {"flowchart": {"nodeSpacing": 30, "rankSpacing": 36, "wrappingWidth": 420, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  midi([notes, transport]) --> process
   auto([automation, saved state]) <--> params
-
   subgraph audio["Audio thread: no memory, no locks, no files"]
-    process["<b>lib.rs</b><br/>process()"] --> swing["<b>swing.rs</b><br/>who waits, how long"]
-    swing --> strike["<b>params.rs</b><br/>strike(), mix()"]
-    strike --> engine["<b>dsp/mod.rs</b><br/>Engine: queue, 20 voices"]
-    engine --> voice["<b>dsp/voice.rs</b><br/>one drum ringing"]
-    engine --> plate["<b>dsp/bands.rs</b><br/>noise bands, the plate"]
+    process["<b>lib.rs</b> process(): which pad?<br/><b>swing.rs</b> and when?"]
+    strike["<b>params.rs</b> strike(), mix(): how hard, how loud?<br/><b>kits.rs</b>, <b>bodies.rs</b> which of the 309 drums?"]
+    engine["<b>dsp/mod.rs</b> Engine: queue, voices, mix<br/><b>dsp/voice.rs</b> one drum that rings<br/><b>dsp/bands.rs</b> its rustle, and the plate"]
+    process --> strike --> engine
   end
-
-  subgraph rom["In the program, read only"]
-    kits["<b>kits.rs</b><br/>28 kits, 6 districts, notes"]
-    bodies["<b>bodies.rs</b><br/>309 drums, generated"]
-  end
-
-  params[("<b>params.rs</b><br/>TownParams: atomics")]
-
-  subgraph window["Window thread: paints only when something moves"]
-    face["<b>ui/mod.rs</b><br/>Face"]
-    board["<b>ui/board.rs</b><br/>the board, kept as one mesh"]
-  end
-  watch["<b>ui/watch.rs</b><br/>a thread that looks for hits"]
-
-  kits --> strike
-  bodies --> strike
-  params --> strike
   engine --> out([stereo out])
-  process -- "hits: count and force" --> params
-  face -- "knock: a bit per pad" --> params
-  params --> face
-  board --> face
-  params --> watch -- "paint, please" --> face
+  params[("<b>TownParams</b><br/>atomics: all that<br/>is shared")]
+  process <-- "hits, knocks" --> params
+  params -- knobs --> strike
+  params <-- "knobs, knocks" --> face
+  params -- hits --> watch
+  subgraph window["Window: paints when something moves"]
+    watch["<b>ui/watch.rs</b><br/>a thread that looks"] -- "paint, please" --> face["<b>ui/mod.rs</b> Face: what happens<br/><b>ui/plan.rs</b> where things are<br/><b>ui/board.rs</b>, <b>parts.rs</b> how they look"]
+  end
 ```
 
 Three ideas carry most of the design:
@@ -171,18 +156,15 @@ The panel is drawn with egui. The board is a map: every district has its lacquer
 | `mod.rs` | what happens: `Face` and its frame |
 
 ```mermaid
-flowchart TD
-  struck([a drum is struck]) --> hits[(Stage.hits)]
-  hits --> look["watch thread: looks every 16 ms"]
-  look -- request_repaint --> frame
+%%{init: {"flowchart": {"nodeSpacing": 30, "rankSpacing": 34, "wrappingWidth": 420}}}%%
+flowchart TB
+  struck([a drum is struck]) --> hits[("Stage.hits")] -- "looks every 16 ms" --> look["<b>watch.rs</b>"]
   hand([mouse, resize]) --> frame
-  frame["Face::ui"] --> listen["listen: what changed outside?"]
-  listen --> springs["springs take a step"]
-  springs --> back["backdrop: the kept board"]
-  back --> live["cable, label, keys, pots, rail"]
-  live --> still{"does anything<br/>still move?"}
-  still -- yes --> frame
-  still -- no --> sleep(["nothing is painted"])
+  look -- request_repaint --> frame["<b>Face::ui</b><br/>listen(): what changed outside?<br/>the springs take a step"]
+  frame --> draw["the kept board, then cable, label,<br/>keys, pots and rail on top"]
+  draw --> still{"does anything<br/>still move?"}
+  still -- "yes: the next frame" --> frame
+  still -- no --> sleep([nothing is painted])
 ```
 
 A frame costs the processor 0.17 ms and 33 000 triangles, playing or not (`frame_time`); a panel at rest paints two frames every two seconds, as a sign of life. Pots and keys are hit by their whole cell, legend included. The panel wants no key of the computer's, so all of them go to the host: the space bar still starts the song.
@@ -197,7 +179,7 @@ Five more only measure or draw. They are left out unless asked for by name, afte
 
 | Name | Prints or makes |
 |---|---|
-| `cost` | processor time and memory of four ways to play |
+| `cost` | processor time of a beat, of sixteen drums at once and of a single stroke; memory |
 | `frame_time` | milliseconds and triangles of a frame |
 | `trims` | the loudness of every kit, and the trim to write into it |
 | `how_loud_the_presets_are` | how far every preset is from its kit |
@@ -219,13 +201,12 @@ The window tests drive the real `Face` with a synthetic mouse and clock (`Bench`
 ## Releasing
 
 ```mermaid
-flowchart LR
-  push([push or pull request]) --> v["version,<br/>formatting"]
-  v --> mac["macOS arm64<br/>AU VST3 CLAP"]
-  v --> win["Windows x86_64<br/>VST3 CLAP"]
-  v --> lin["Linux x86_64<br/>VST3 CLAP"]
-  mac & win & lin --> packs[("three packages<br/>kept with the run")]
-  packs -- "only for a tag v*" --> gh([GitHub release])
+%%{init: {"flowchart": {"nodeSpacing": 30, "rankSpacing": 34, "wrappingWidth": 420}}}%%
+flowchart TB
+  push([push or pull request]) --> v["<b>version</b><br/>does the tag repeat it? is the code formatted?"]
+  v --> mac["<b>macOS</b> arm64<br/>AU, VST3, CLAP"] & win["<b>Windows</b> x86_64<br/>VST3, CLAP"] & lin["<b>Linux</b> x86_64<br/>VST3, CLAP"]
+  mac & win & lin --> packs[("three packages,<br/>kept with the run")]
+  packs -- "a tag v*, and all green" --> gh([GitHub release])
 ```
 
 Each machine runs the tests, builds the plug-ins and the standalone, puts them through `clap-validator`, `pluginval` at strictness 10 with the window open and, on the Mac, `auval -strict`, packs what a user gets, and (not on Windows) installs and removes it once from the package. A release cannot come out of a red run.

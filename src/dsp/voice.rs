@@ -204,7 +204,9 @@ impl Voice {
         self.pace = 1.0 / h.decay;
         self.fade = 1.0;
         self.faded = 1.0;
+        // Most strokes leave tone and length alone; those need no logarithms.
         let tilt = |hz: f32| h.tone * (hz / b.pivot).log2().clamp(-6.0, 6.0);
+        let (tilted, stretched) = (h.tone != 0.0, h.decay != 1.0);
 
         // The body.
         let gain = h.gain * (1.0 - h.blend.max(0.0));
@@ -217,11 +219,16 @@ impl Voice {
                 if w * (1.0 + b.bend.0.max(0.0)) > 3.0 {
                     continue;
                 }
-                // A mode that dies at once is a click: it is heard as high as
-                // it is short, whatever its pitch.
-                let fall = m.fall();
-                let a = gain * from_db(m.db() + tilt(m.hz().hypot(1.0 / (std::f32::consts::TAU * fall))));
-                let fall = fall * h.decay.powf(((fall / (0.2 * ATTACK_S)).log2() / 5f32.log2()).clamp(0.0, 1.0));
+                let (mut db, mut fall) = (m.db(), m.fall());
+                if tilted {
+                    // A mode that dies at once is a click: it is heard as high
+                    // as it is short, whatever its pitch.
+                    db += tilt(m.hz().hypot(1.0 / (std::f32::consts::TAU * fall)));
+                }
+                if stretched {
+                    fall *= h.decay.powf(((fall / (0.2 * ATTACK_S)).log2() / 5f32.log2()).clamp(0.0, 1.0));
+                }
+                let a = gain * from_db(db);
                 let (sn, cs) = m.phase().sin_cos();
                 g.re[l] = a * cs;
                 g.im[l] = a * sn;
@@ -241,7 +248,7 @@ impl Voice {
             let level = 20.0 * h.gain.max(1e-9).log10()
                 + if h.blend >= 0.0 { 9.0 * h.blend } else { 20.0 * (1.0 + h.blend).log10() };
             for (k, t) in self.trim.iter_mut().enumerate() {
-                *t = b.loud + level + tilt(bands::centre(k));
+                *t = b.loud + level + if tilted { tilt(bands::centre(k)) } else { 0.0 };
             }
             self.metal = b.metal > 0.0;
             // Noise is spread to half the host's rate: the same band holds

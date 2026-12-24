@@ -139,10 +139,14 @@ compiles for x86-64-v3. CI prints the same table for Apple Silicon and Windows w
 
 | | any x86-64 | x86-64-v3 |
 |---|---:|---:|
-| Closed and open hats on every 1/16 at 120 BPM, kick and snare on the beat | 0.16 to 0.21 % | 0.11 to 0.14 % |
-| Another pad on every 1/16, a kick on every beat | 0.35 to 0.41 % | 0.24 to 0.27 % |
-| Sixteen drums struck at once, mean of the next 1.2 s | 0.84 to 0.94 % | 0.55 to 0.61 % |
-| The same, worst 64 samples | 5.0 to 6.3 % | 4.1 to 5.0 % |
+| Closed and open hats on every 1/16 at 120 BPM, kick and snare on the beat | 0.17 to 0.21 % | 0.11 to 0.14 % |
+| Another pad on every 1/16, a kick on every beat | 0.36 to 0.41 % | 0.24 to 0.27 % |
+| Sixteen drums struck at once, mean of the next 1.2 s | 0.85 to 0.92 % | 0.56 to 0.61 % |
+| The same, worst 64 samples | 4.0 to 4.7 % | 3.0 to 3.6 % |
+
+A third of the worst block is the strokes themselves, 1.3 µs each: exponentials and sines, for which
+every system brings its own library. The one on Windows took two to three times as long when it was
+last looked at. What a stroke needs of the bands is written out in `bands.rs` for the same reason.
 
 An instance keeps 79 KB; the drums are in the program, once for all instances.
 
