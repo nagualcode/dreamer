@@ -23,6 +23,8 @@ if [ "$(uname)" = Darwin ]; then
   put D-Town.vst3 "$plugins/VST3"
   put D-Town.clap "$plugins/CLAP"
   presets="$home/Library/Audio/Presets"
+  # The one that needs no host stays where it is, but macOS wants its papers too.
+  if [ -e "$here/d-town-standalone" ]; then xattr -c "$here/d-town-standalone" 2>/dev/null || true; fi
 else
   put D-Town.vst3 "$home/.vst3"
   put D-Town.clap "$home/.clap"
