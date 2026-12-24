@@ -1,0 +1,11 @@
+target/
+renders/
+# Recordings and renders used to measure the models never enter the repository.
+reference/
+references/
+models/
+*.wav
+*.pkl
+__pycache__/
+.DS_Store
+.claude/

@@ -1,0 +1,17 @@
+[vendor]
+name = "Jardim Sonoro"
+id = "com.jardimsonoro"
+url = "https://github.com/nagualcode/dreamer"
+au_manufacturer = "JdSn"
+
+[[plugin]]
+name = "Dreamer"
+bundle_id = "dreamer"
+crate = "dreamer"
+category = "instrument"
+description = "A drum computer that dreams its drums: every hit is computed from struck bodies, stretched skins and moving air. No samples inside."
+fourcc = "Drmr"
+au3_subtype = "Drm3"
+au_tag = "Synthesizer"
+vst3_subcategory = "Instrument|Drum"
+au3_name = "Dreamer (AUv3)"
