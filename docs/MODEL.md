@@ -145,8 +145,9 @@ compiles for x86-64-v3. CI prints the same table for Apple Silicon and Windows w
 | The same, worst 64 samples | 4.0 to 4.7 % | 3.0 to 3.6 % |
 
 A third of the worst block is the strokes themselves, 1.3 µs each: exponentials and sines, for which
-every system brings its own library. The one on Windows took two to three times as long when it was
-last looked at. What a stroke needs of the bands is written out in `bands.rs` for the same reason.
+every system brings its own library. The one on Windows takes five times as long (the first runs of
+the CI: 5 to 6 µs a stroke, worst block 9 to 10 %; Apple Silicon 1 µs and 4 to 5 %). What a stroke
+needs of the bands is written out in `bands.rs` for the same reason.
 
 An instance keeps 79 KB; the drums are in the program, once for all instances.
 

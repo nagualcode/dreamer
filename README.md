@@ -171,19 +171,11 @@ A frame costs the processor 0.17 ms and 33 000 triangles, playing or not (`frame
 
 ## Tests
 
+All of them take half a minute:
+
 ```sh
-cargo test --release --lib --no-default-features --features rt-paranoid      # all of them, half a minute
+cargo test --release --lib --no-default-features --features rt-paranoid
 ```
-
-Five more only measure or draw. They are left out unless asked for by name, after `-- --ignored --nocapture`:
-
-| Name | Prints or makes |
-|---|---|
-| `cost` | processor time of a beat, of sixteen drums at once and of a single stroke; memory |
-| `frame_time` | milliseconds and triangles of a frame |
-| `trims` | the loudness of every kit, and the trim to write into it |
-| `how_loud_the_presets_are` | how far every preset is from its kit |
-| `pictures` | the panel, 37 times, into the folder `DTOWN_SHOTS`. Three of them become `docs/*.png` with `tools/pictures.py` |
 
 | They make sure that | In |
 |---|---|
@@ -196,7 +188,17 @@ Five more only measure or draw. They are left out unless asked for by name, afte
 | at 24 window sizes everything has its place, every key, pot and switch does what is written on it, and the panel comes to rest | `ui/` |
 | every ink can be read on its ground: 28 boards, lamp on and off | `ui/colour.rs` |
 
-The window tests drive the real `Face` with a synthetic mouse and clock (`Bench` in `ui/mod.rs`). Only `pictures` needs a GPU driver; a software one will do.
+The window tests drive the real `Face` with a synthetic mouse and clock (`Bench` in `ui/mod.rs`).
+
+Five more only measure or draw. They are left out unless asked for by name, after `-- --ignored --nocapture`:
+
+| Name | Prints or makes |
+|---|---|
+| `cost` | processor time of a beat, of sixteen drums at once and of a single stroke; memory |
+| `frame_time` | milliseconds and triangles of a frame |
+| `trims` | the loudness of every kit, and the trim to write into it |
+| `how_loud_the_presets_are` | how far every preset is from its kit |
+| `pictures` | the panel, 37 times, into the folder `DTOWN_SHOTS`. `tools/pictures.py` makes `docs/*.png` from them. Needs a GPU driver; a software one will do |
 
 ## Releasing
 
@@ -206,7 +208,7 @@ flowchart TB
   push([push or pull request]) --> v["<b>version</b><br/>does the tag repeat it? is the code formatted?"]
   v --> mac["<b>macOS</b> arm64<br/>AU, VST3, CLAP"] & win["<b>Windows</b> x86_64<br/>VST3, CLAP"] & lin["<b>Linux</b> x86_64<br/>VST3, CLAP"]
   mac & win & lin --> packs[("three packages,<br/>kept with the run")]
-  packs -- "a tag v*, and all green" --> gh([GitHub release])
+  packs -- "a tag or a ticked box, and all green" --> gh([GitHub release])
 ```
 
 Each machine runs the tests, builds the plug-ins and the standalone, puts them through `clap-validator`, `pluginval` at strictness 10 with the window open and, on the Mac, `auval -strict`, packs what a user gets, and (not on Windows) installs and removes it once from the package. A release cannot come out of a red run.
@@ -215,7 +217,7 @@ To make one:
 
 1. Bring `docs/MANUAL.md` and `docs/RELEASE.md` up to date: the package and the release page are made from the tagged commit.
 2. Raise `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, commit, push, wait for green.
-3. `git tag v0.2.0 && git push origin v0.2.0`. A tag that does not repeat the version in `Cargo.toml` is refused.
+3. Press *Run workflow* on [its page](../../actions/workflows/release.yml), on `main` and with the box ticked: the run makes the tag itself. Or do it by hand, `git tag v0.2.0 && git push origin v0.2.0`. A version that is out already is refused, and so is a tag that does not repeat the one in `Cargo.toml`.
 4. Look at the release: published, latest, three files. Never move a tag; a mistake gets the next patch number.
 
 The x86 builds are made for any processor (`--target-cpu baseline`); `cargo truce build` by itself aims at AVX2 and needs a third less of the processor. The Mac bundles are signed ad hoc, not notarised, which is why there is an `install.sh`. No secret is needed anywhere.
