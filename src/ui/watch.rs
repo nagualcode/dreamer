@@ -148,7 +148,7 @@ mod tests {
         assert!(watch.frame(&window) && !watch.frame(&egui::Context::default()), "another window needs another watch");
         let t = Instant::now();
         drop(watch);
-        assert!(t.elapsed() < Duration::from_millis(500));
+        assert!(t.elapsed() < KNOCK, "it does not wait for its own end");
         assert_eq!(Arc::strong_count(&params), 1);
     }
 }

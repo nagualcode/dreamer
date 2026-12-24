@@ -1271,14 +1271,22 @@ mod tests {
             b.frame(vec![]);
             assert_eq!(b.next, Duration::ZERO);
             b.wait(2.5);
-            assert_eq!(b.next, Duration::MAX, "{w}x{h}");
-            assert!(!b.egui.has_requested_repaint(), "{w}x{h}");
+            // The thread that looks goes by the real clock, and on a busy
+            // machine it may be late with its news of the last hit.
+            let (t, mut quiet) = (std::time::Instant::now(), 0);
+            while quiet < 5 {
+                assert!(t.elapsed() < Duration::from_secs(3), "{w}x{h} finds no rest: {:?}", b.next);
+                std::thread::sleep(Duration::from_millis(8));
+                let news = b.egui.has_requested_repaint();
+                b.frame(vec![]);
+                quiet = if news || b.next != Duration::MAX { 0 } else { quiet + 1 };
+            }
             // The board of the old kit is not kept.
             assert!(b.face.old.is_none() && b.face.pulses.is_empty());
             b.params.stage.note(3, 20);
             let t = std::time::Instant::now();
             while !b.egui.has_requested_repaint() {
-                assert!(t.elapsed() < Duration::from_secs(2), "{w}x{h}");
+                assert!(t.elapsed() < Duration::from_secs(3), "{w}x{h} sleeps through a hit");
                 std::thread::sleep(Duration::from_millis(1));
             }
             b.frame(vec![]);

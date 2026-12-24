@@ -240,7 +240,7 @@ The x86 builds are made for any processor (`--target-cpu baseline`); `cargo truc
 
 - **`request_repaint_after` paints all the time.** truce-egui takes any pending wish for a frame as one for now: a panel that only wanted to look again in 16 ms painted 55 times a second at rest. Hence `watch.rs`, which looks from outside.
 - **With truce-egui 7 no panel comes to rest by itself.** It tells egui at every frame which modifier keys are down, and egui wants another frame after any event. `NoNews` in `watch.rs` stops what is not news; `the_panel_comes_to_rest_and_wakes_on_a_hit` tells when it is no longer needed, or no longer enough.
-- **Looks are not time.** That thread once counted its looks to know how long nobody had painted; on a busy Mac they take twice as long. It goes by the clock now.
+- **Looks are not time.** That thread once counted its looks to know how long nobody had painted; on a busy Mac they take twice as long. It goes by the clock now. A test that has the thread in it has two clocks, its own and the real one: let it wait for the real one, or it fails on Windows once a week.
 - **Presets leave alone what they do not mention.** A host that loads one keeps every parameter that is not in the file as it was. So the files list all of them, except volume and the choice of notes, which belong to the player.
 - **`assert_no_audio_alloc` passes without checking anything** unless the `rt-paranoid` feature is on. The tests refuse to run without it, and one of them allocates on purpose to see the checker catch it.
 - **egui's `Vec2::rot90` turns the other way** from what its documentation says. `parts::bundle` brings its own.
